@@ -27,6 +27,8 @@ class ReimbursementSettingsPage extends Page implements HasForms
 
     protected static ?int $navigationSort = 3;
 
+    protected static bool $shouldRegisterNavigation = false;
+
     protected static string $view = 'filament.pages.reimbursement-settings';
 
     /** @var array<string, mixed>|null */

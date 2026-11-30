@@ -39,7 +39,33 @@ class SppdCost extends Model
             }
         });
 
-        static::updated(function (SppdCost $cost) {
+        static::created(function (SppdCost $cost): void {
+            \App\Services\Audit\DocumentAuditLogger::logSppdCost(
+                $cost,
+                'created',
+                'Rincian Biaya SPPD dibuat (Status: ' . ($cost->status ?: 'draft') . ').'
+            );
+        });
+
+        static::updated(function (SppdCost $cost): void {
+            if ($cost->wasChanged('status')) {
+                $status = (string) $cost->status;
+                \App\Services\Audit\DocumentAuditLogger::logSppdCost(
+                    $cost,
+                    \App\Services\Audit\DocumentAuditLogger::resolveStatusAction($status),
+                    \App\Services\Audit\DocumentAuditLogger::statusActionNote('Biaya SPPD', $status)
+                );
+            } else {
+                $dirtyKeys = array_diff(array_keys($cost->getChanges()), ['updated_at']);
+                if (! empty($dirtyKeys)) {
+                    \App\Services\Audit\DocumentAuditLogger::logSppdCost(
+                        $cost,
+                        'updated',
+                        'Rincian Biaya SPPD diperbarui.'
+                    );
+                }
+            }
+
             if ($cost->wasChanged('status') && $cost->status === 'approved') {
                 $cost->loadMissing('sppd.employee');
                 $date = $cost->sppd?->departure_date
@@ -51,6 +77,16 @@ class SppdCost extends Model
                     (int) $date->year,
                     $cost->creator_id,
                     $cost->sppd?->employee?->work_area_id ? (int) $cost->sppd->employee->work_area_id : null
+                );
+            }
+        });
+
+        static::deleting(function (SppdCost $cost): void {
+            if (! \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs) {
+                \App\Services\Audit\DocumentAuditLogger::logSppdCost(
+                    $cost,
+                    'deleted',
+                    'Rincian Biaya SPPD dihapus.'
                 );
             }
         });

@@ -46,17 +46,6 @@
         .wf-node-desc { font-size: 0.78rem; color: #4b5563; line-height: 1.45; margin: 0; }
         .dark .wf-node-desc { color: #d1d5db; }
 
-        .wf-badge { display: inline-flex; align-items: center; padding: 0.125rem 0.55rem; border-radius: 9999px; font-size: 0.7rem; font-weight: 700; }
-        .wf-badge-warn { background: #fef3c7; color: #92400e; }
-        .wf-badge-info { background: #e0f2fe; color: #075985; }
-        .wf-badge-ok { background: #d1fae5; color: #065f46; }
-        .wf-badge-gray { background: #e5e7eb; color: #374151; }
-
-        .wf-links { margin-top: 0.6rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; }
-        .wf-link { font-size: 0.75rem; font-weight: 600; color: #2563eb; text-decoration: none; }
-        .wf-link:hover { text-decoration: underline; }
-        .dark .wf-link { color: #60a5fa; }
-
         .wf-branch-2 { width: 100%; max-width: 780px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
         .wf-branch-3 { width: 100%; max-width: 820px; display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 0.85rem; align-items: center; }
         .wf-substeps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-top: 0.75rem; text-align: left; }
@@ -75,18 +64,32 @@
     </style>
 
     <div x-data="{ tab: 'sppd' }" class="wf-wrap">
-        {{-- Tab Navigation --}}
-        <div class="wf-tabs">
-            <button type="button" @click="tab = 'sppd'" :class="tab === 'sppd' ? 'wf-tab wf-tab-active' : 'wf-tab'">
+        {{-- Native Filament Tab Navigation --}}
+        <x-filament::tabs>
+            <x-filament::tabs.item
+                alpine-active="tab === 'sppd'"
+                x-on:click="tab = 'sppd'"
+                icon="heroicon-o-briefcase"
+            >
                 1. Flowchart Perjalanan Dinas (SPPD)
-            </button>
-            <button type="button" @click="tab = 'lembur'" :class="tab === 'lembur' ? 'wf-tab wf-tab-active' : 'wf-tab'">
+            </x-filament::tabs.item>
+
+            <x-filament::tabs.item
+                alpine-active="tab === 'lembur'"
+                x-on:click="tab = 'lembur'"
+                icon="heroicon-o-clock"
+            >
                 2. Flowchart Kerja Lembur (SPKL)
-            </button>
-            <button type="button" @click="tab = 'roles'" :class="tab === 'roles' ? 'wf-tab wf-tab-active' : 'wf-tab'">
+            </x-filament::tabs.item>
+
+            <x-filament::tabs.item
+                alpine-active="tab === 'roles'"
+                x-on:click="tab = 'roles'"
+                icon="heroicon-o-user-group"
+            >
                 3. Matriks Peran &amp; Akses
-            </button>
-        </div>
+            </x-filament::tabs.item>
+        </x-filament::tabs>
 
         {{-- Legend --}}
         <div class="wf-legend">
@@ -99,7 +102,7 @@
         {{-- TAB 1: FLOWCHART PERJALANAN DINAS --}}
         <div x-show="tab === 'sppd'" class="wf-board">
             <div class="wf-flow">
-                <div class="wf-pill">Mulai: Perencanaan Dinas (HR / SPV / Manajer)</div>
+                <div class="wf-pill">Mulai: Perencanaan Dinas (HR)</div>
 
                 <div class="wf-arrow">
                     <svg viewBox="0 0 24 24"><path d="M12 3v16m0 0l-5-5m5 5l5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -108,12 +111,8 @@
                 <div class="wf-node wf-node-primary">
                     <div class="wf-node-head">
                         <span class="wf-node-title">1. Buat Memo Perjalanan Dinas</span>
-                        <span class="wf-badge wf-badge-warn">{{ $counts['memo_pending'] }} Pending</span>
                     </div>
                     <p class="wf-node-desc">Menentukan agenda, peserta dinas, tanggal, dan lokasi penugasan.</p>
-                    @if($links['memos'])
-                        <div class="wf-links"><a href="{{ $links['memos'] }}" class="wf-link">Buka Menu Memo →</a></div>
-                    @endif
                 </div>
 
                 <div class="wf-arrow">
@@ -131,9 +130,6 @@
                             <span class="wf-node-title">◇ Persetujuan Memo</span>
                         </div>
                         <p class="wf-node-desc">Disetujui oleh Manajer / Division Head?</p>
-                        @if($links['memo_approvals'])
-                            <div class="wf-links"><a href="{{ $links['memo_approvals'] }}" class="wf-link">Antrean ({{ $counts['memo_approval_pending'] }}) →</a></div>
-                        @endif
                     </div>
 
                     <div class="wf-node wf-node-info" style="padding: 0.75rem;">
@@ -150,12 +146,8 @@
                 <div class="wf-node wf-node-info">
                     <div class="wf-node-head">
                         <span class="wf-node-title">2. Pengajuan SPPD</span>
-                        <span class="wf-badge wf-badge-warn">{{ $counts['sppd_pending'] }} Proses</span>
                     </div>
                     <p class="wf-node-desc">Dokumen SPPD diterbitkan untuk setiap pegawai yang ditugaskan.</p>
-                    @if($links['sppds'])
-                        <div class="wf-links"><a href="{{ $links['sppds'] }}" class="wf-link">Buka Menu SPPD →</a></div>
-                    @endif
                 </div>
 
                 <div class="wf-arrow">
@@ -182,9 +174,6 @@
                         <span class="wf-node-title">3. SPPD Disetujui &amp; Nomor Terbit</span>
                     </div>
                     <p class="wf-node-desc">TTD QR SPV &amp; Manajer tercetak pada PDF SPPD (pegawai yang ditugaskan tidak perlu menandatangani dokumen SPPD).</p>
-                    @if($links['sppd_approvals'])
-                        <div class="wf-links"><a href="{{ $links['sppd_approvals'] }}" class="wf-link">Antrean Persetujuan SPPD ({{ $counts['sppd_approval_pending'] }}) →</a></div>
-                    @endif
                 </div>
 
                 <div class="wf-arrow">
@@ -194,20 +183,11 @@
                 <div class="wf-node wf-node-wide wf-node-primary">
                     <div class="wf-node-head">
                         <span class="wf-node-title">4. Perhitungan &amp; Persetujuan Biaya SPPD</span>
-                        <span class="wf-badge wf-badge-gray">{{ $counts['cost_total'] }} Dokumen</span>
                     </div>
                     <div class="wf-substeps">
                         <div class="wf-substep"><strong>a. HR Input Biaya</strong><br>Mengisi rincian uang harian, transport, hotel, &amp; bukti lampiran.</div>
                         <div class="wf-substep"><strong>b. Pegawai Menyetujui</strong><br>Pegawai yang ditugaskan review &amp; TTD QR pada Biaya SPPD.</div>
                         <div class="wf-substep"><strong>c. Manajer Mengesahkan</strong><br>Persetujuan akhir &amp; TTD QR Manajer pada dokumen Biaya SPPD.</div>
-                    </div>
-                    <div class="wf-links">
-                        @if($links['sppd_costs'])
-                            <a href="{{ $links['sppd_costs'] }}" class="wf-link">Buka Biaya SPPD →</a>
-                        @endif
-                        @if($links['sppd_cost_approvals'])
-                            <a href="{{ $links['sppd_cost_approvals'] }}" class="wf-link">Persetujuan Biaya ({{ $counts['cost_approval_pending'] }}) →</a>
-                        @endif
                     </div>
                 </div>
 
@@ -220,14 +200,6 @@
                         <span class="wf-node-title">5. Selesai: Rekap Transport &amp; Rekap Perjalanan Dinas</span>
                     </div>
                     <p class="wf-node-desc">Disahkan oleh Business Division Head dan siap dicetak PDF.</p>
-                    <div class="wf-links">
-                        @if($links['transport_recaps'])
-                            <a href="{{ $links['transport_recaps'] }}" class="wf-link">Rekap Transport ({{ $counts['transport_recap_total'] }}) →</a>
-                        @endif
-                        @if($links['travel_recaps'])
-                            <a href="{{ $links['travel_recaps'] }}" class="wf-link">Rekap Dinas ({{ $counts['travel_recap_total'] }}) →</a>
-                        @endif
-                    </div>
                 </div>
             </div>
         </div>
@@ -244,12 +216,8 @@
                 <div class="wf-node wf-node-primary">
                     <div class="wf-node-head">
                         <span class="wf-node-title">1. Buat Perintah Lembur (Bagian A)</span>
-                        <span class="wf-badge wf-badge-warn">{{ $counts['ot_command_pending'] }} Pending</span>
                     </div>
                     <p class="wf-node-desc">Pilih Pegawai, Satuan Kerja, Tanggal, Status Shift/Non-Shift, &amp; Uraian Tugas. Klasifikasi <code>N</code> / <code>L</code> otomatis (5 hari kerja + Google Calendar).</p>
-                    @if($links['overtimes'])
-                        <div class="wf-links"><a href="{{ $links['overtimes'] }}" class="wf-link">Buka Menu Lembur (SPKL) →</a></div>
-                    @endif
                 </div>
 
                 <div class="wf-arrow">
@@ -281,12 +249,8 @@
                 <div class="wf-node wf-node-info">
                     <div class="wf-node-head">
                         <span class="wf-node-title">2. Persetujuan Perintah oleh Manajer</span>
-                        <span class="wf-badge wf-badge-info">{{ $counts['ot_approval_pending'] }} Antrean</span>
                     </div>
                     <p class="wf-node-desc">Manajer menyetujui &amp; TTD QR Bagian A → Terbit Nomor SPKL otomatis + Email notifikasi ke pegawai.</p>
-                    @if($links['overtime_approvals'])
-                        <div class="wf-links"><a href="{{ $links['overtime_approvals'] }}" class="wf-link">Buka Persetujuan Lembur →</a></div>
-                    @endif
                 </div>
 
                 <div class="wf-arrow">
@@ -296,7 +260,6 @@
                 <div class="wf-node wf-node-warning">
                     <div class="wf-node-head">
                         <span class="wf-node-title">3. Pertanggungjawaban Pegawai (Bagian B)</span>
-                        <span class="wf-badge wf-badge-info">{{ $counts['ot_report_await_worker'] }} Menunggu Pegawai</span>
                     </div>
                     <p class="wf-node-desc">Pegawai mengisi jam mulai/selesai &amp; hasil kerja + TTD QR. Sistem menghitung durasi, koefisien (5 hari kerja), &amp; upah lembur <code>MAX(75%×(UD+TP)/173, UD/173)</code>.</p>
                 </div>
@@ -308,9 +271,8 @@
                 <div class="wf-node wf-node-success">
                     <div class="wf-node-head">
                         <span class="wf-node-title">4. Pengesahan Akhir Manajer (Bagian B)</span>
-                        <span class="wf-badge wf-badge-ok">{{ $counts['ot_approved'] }} Disetujui</span>
                     </div>
-                    <p class="wf-node-desc">Manajer mengesahkan &amp; TTD QR Bagian B ({{ $counts['ot_report_pending_mgr'] }} menunggu pengesahan) → SPKL selesai &amp; siap cetak PDF FS-05.</p>
+                    <p class="wf-node-desc">Manajer mengesahkan &amp; TTD QR Bagian B → SPKL selesai &amp; siap cetak PDF FS-05.</p>
                 </div>
 
                 <div class="wf-arrow">
@@ -320,20 +282,8 @@
                 <div class="wf-node wf-node-success">
                     <div class="wf-node-head">
                         <span class="wf-node-title">5. Rekapitulasi Bulanan &amp; Cetak PDF</span>
-                        <span class="wf-badge wf-badge-ok">{{ $counts['ot_recap_total'] }} Rekap</span>
                     </div>
                     <p class="wf-node-desc">Memisahkan kolom <strong>Lembur Shift</strong>, <strong>Lembur Non-Shift</strong>, &amp; <strong>Grand Total</strong> dengan TTD Business Division Head.</p>
-                    <div class="wf-links">
-                        @if($links['overtime_recaps'])
-                            <a href="{{ $links['overtime_recaps'] }}" class="wf-link">Rekap Lembur →</a>
-                        @endif
-                        @if($links['national_holidays'])
-                            <a href="{{ $links['national_holidays'] }}" class="wf-link">Libur Nasional →</a>
-                        @endif
-                        @if($links['overtime_settings'])
-                            <a href="{{ $links['overtime_settings'] }}" class="wf-link">Pengaturan Lembur →</a>
-                        @endif
-                    </div>
                 </div>
             </div>
         </div>

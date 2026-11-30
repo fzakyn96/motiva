@@ -279,11 +279,15 @@ class OfficialTravelRecapResource extends Resource
                             )
                             ->label('Daftar SPPD')
                             ->addActionLabel('Tambah Baris SPPD')
+                            ->addable(fn ($livewire): bool => ! ($livewire instanceof Pages\EditOfficialTravelRecap))
+                            ->deletable(fn ($livewire): bool => ! ($livewire instanceof Pages\EditOfficialTravelRecap))
                             ->reorderableWithButtons()
                             ->orderColumn('sort_order')
                             ->schema([
                                 Forms\Components\Select::make('sppd_cost_id')
                                     ->label('Ambil dari Biaya SPPD (Opsional)')
+                                    ->disabled(fn ($livewire): bool => $livewire instanceof Pages\EditOfficialTravelRecap)
+                                    ->dehydrated()
                                     ->options(function () {
                                         $hrAreaId = static::getHrWorkAreaId();
 
@@ -339,6 +343,8 @@ class OfficialTravelRecapResource extends Resource
                                     ->numeric()
                                     ->prefix('Rp')
                                     ->default(0)
+                                    ->disabled(fn ($livewire): bool => $livewire instanceof Pages\EditOfficialTravelRecap)
+                                    ->dehydrated()
                                     ->required()
                                     ->columnSpan(1),
                             ])

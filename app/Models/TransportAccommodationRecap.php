@@ -211,10 +211,11 @@ class TransportAccommodationRecap extends Model
             $totalCost += $itemTotal;
         }
 
-        $maxPercent = (float) ReimbursementSetting::current()->transport_manfee_percent;
+        $setting = ReimbursementSetting::current();
+        $maxPercent = (float) $setting->transport_manfee_percent;
         $rawPercent = (float) ($this->manfee_percent ?? $maxPercent);
         $percent = max(0.0, min($rawPercent, $maxPercent));
-        $manfeeAmount = round($totalCost * ($percent / 100), 0);
+        $manfeeAmount = $setting->roundManfee($totalCost * ($percent / 100));
 
         $this->subtotal_amount = $subtotalAmount;
         $this->total_service_fee = $totalServiceFee;

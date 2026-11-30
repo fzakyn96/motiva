@@ -5,6 +5,7 @@ namespace App\Services\Overtime;
 use App\Models\Employee;
 use App\Models\NationalHoliday;
 use App\Models\OvertimeOrder;
+use App\Models\OvertimeSetting;
 use Carbon\Carbon;
 
 class OvertimeCalculatorService
@@ -28,13 +29,17 @@ class OvertimeCalculatorService
     }
 
     /**
-     * Rumus perusahaan sesuai PP 35/2021:
-     * MAX(75% * (UD + TP) / 173, UD / 173)
+     * Rumus perusahaan sesuai Pengaturan Lembur (default PP 35/2021):
+     * MAX((tariff_base_percentage% * (UD + TP)) / divisor, UD / divisor)
      */
     public function calculateHourlyTariff(float $baseSalary, float $positionAllowance): float
     {
-        $tariffOne = 0.75 * ($baseSalary + $positionAllowance) / 173;
-        $tariffTwo = $baseSalary / 173;
+        $setting = OvertimeSetting::current();
+        $divisor = max(1.0, (float) ($setting->monthly_divisor_hours ?: 173.0));
+        $basePct = max(0.0, (float) ($setting->tariff_base_percentage ?: 75.0)) / 100.0;
+
+        $tariffOne = $basePct * ($baseSalary + $positionAllowance) / $divisor;
+        $tariffTwo = $baseSalary / $divisor;
 
         return max($tariffOne, $tariffTwo);
     }
@@ -52,7 +57,7 @@ class OvertimeCalculatorService
     }
 
     /**
-     * Koefisien 5 hari kerja (PP No. 35 Tahun 2021):
+     * Koefisien lembur dinamis berdasarkan Pengaturan Lembur (default 5 hari kerja PP 35/2021):
      * - N (Hari Kerja): jam 1 = 1.5x, jam 2+ = 2x
      * - L (Hari Libur/Akhir Pekan): jam 1..8 = 2x, jam 9 = 3x, jam 10+ = 4x
      */
@@ -62,18 +67,40 @@ class OvertimeCalculatorService
             return 0.0;
         }
 
-        if ($dayType === 'L') {
-            $firstEight = min($hours, 8.0) * 2.0;
-            $ninthHour = min(max(0.0, $hours - 8.0), 1.0) * 3.0;
-            $tenthPlus = max(0.0, $hours - 9.0) * 4.0;
+        $setting = OvertimeSetting::current();
 
-            return round($firstEight + $ninthHour + $tenthPlus, 2);
+        if ($dayType === 'L') {
+            $tier1Max = max(1.0, (float) ($setting->holiday_tier1_max_hours ?: 8.0));
+            $tier1Mult = (float) ($setting->holiday_tier1_multiplier ?: 2.0);
+            $tier2Mult = (float) ($setting->holiday_tier2_multiplier ?: 3.0);
+            $tier3Mult = (float) ($setting->holiday_tier3_multiplier ?: 4.0);
+
+            $tier1 = min($hours, $tier1Max) * $tier1Mult;
+            $tier2 = min(max(0.0, $hours - $tier1Max), 1.0) * $tier2Mult;
+            $tier3 = max(0.0, $hours - ($tier1Max + 1.0)) * $tier3Mult;
+
+            return round($tier1 + $tier2 + $tier3, 2);
         }
 
-        $firstHour = min($hours, 1.0) * 1.5;
-        $remaining = max(0.0, $hours - 1.0) * 2.0;
+        $firstMult = (float) ($setting->weekday_first_hour_multiplier ?: 1.5);
+        $nextMult = (float) ($setting->weekday_next_hour_multiplier ?: 2.0);
+
+        $firstHour = min($hours, 1.0) * $firstMult;
+        $remaining = max(0.0, $hours - 1.0) * $nextMult;
 
         return round($firstHour + $remaining, 2);
+    }
+
+    public function roundAmount(float $amount): float
+    {
+        $mode = OvertimeSetting::current()->rounding_mode ?: 'nearest';
+
+        return match ($mode) {
+            'up' => ceil($amount),
+            'down' => floor($amount),
+            'none' => round($amount, 2),
+            default => round($amount, 0),
+        };
     }
 
     /**

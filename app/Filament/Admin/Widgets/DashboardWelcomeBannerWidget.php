@@ -2,9 +2,11 @@
 
 namespace App\Filament\Admin\Widgets;
 
+use App\Filament\Admin\Resources\OvertimeApprovalResource;
 use App\Models\ApprovalRequest;
 use App\Models\Memo;
 use App\Models\OfficialTravelRecap;
+use App\Models\OvertimeOrder;
 use App\Models\Sppd;
 use App\Models\SppdCost;
 use App\Models\TransportAccommodationRecap;
@@ -35,8 +37,11 @@ class DashboardWelcomeBannerWidget extends Widget
         $pendingSppdCost = 0;
         $pendingTransportRecap = 0;
         $pendingTravelRecap = 0;
+        $pendingOvertime = 0;
         $uncalculatedSppdCost = 0;
         $draftSppdForStaff = 0;
+        $pendingSppdCostForStaff = 0;
+        $awaitingOvertimeReportForStaff = 0;
 
         if ($isExecutive) {
             $qMemo = ApprovalRequest::where('document_type', Memo::class)->where('status', 'pending');
@@ -107,8 +112,12 @@ class DashboardWelcomeBannerWidget extends Widget
             $pendingMemo = $qMemo->count();
             $pendingSppd = $qSppd->count();
             $pendingSppdCost = $qSppdCost->count();
-            $pendingTransportRecap = $qTransport->count();
-            $pendingTravelRecap = $qTravel->count();
+            $pendingTransportRecap = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($qTransport, $user);
+            $pendingTravelRecap = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($qTravel, $user);
+
+            if (OvertimeApprovalResource::canViewAny()) {
+                $pendingOvertime = OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count();
+            }
 
             if ($isHrOrAdmin) {
                 $uncalculatedQuery = Sppd::where('status', 'approved')->whereDoesntHave('cost');
@@ -119,6 +128,12 @@ class DashboardWelcomeBannerWidget extends Widget
             }
         } elseif ($employee) {
             $draftSppdForStaff = Sppd::where('employee_id', $employee->id)->where('status', 'draft')->count();
+            $pendingSppdCostForStaff = SppdCost::whereHas('sppd', fn (Builder $q) => $q->where('employee_id', $employee->id))
+                ->where('status', 'pending')
+                ->count();
+            $awaitingOvertimeReportForStaff = OvertimeOrder::where('employee_id', $employee->id)
+                ->where('status', 'command_approved')
+                ->count();
         }
 
         return [
@@ -139,8 +154,11 @@ class DashboardWelcomeBannerWidget extends Widget
             'pendingTransportRecap' => $pendingTransportRecap,
             'pendingTravelRecap' => $pendingTravelRecap,
             'pendingRecap' => $pendingTransportRecap + $pendingTravelRecap,
+            'pendingOvertime' => $pendingOvertime,
             'uncalculatedSppdCost' => $uncalculatedSppdCost,
             'draftSppdForStaff' => $draftSppdForStaff,
+            'pendingSppdCostForStaff' => $pendingSppdCostForStaff,
+            'awaitingOvertimeReportForStaff' => $awaitingOvertimeReportForStaff,
         ];
     }
 }

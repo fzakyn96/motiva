@@ -21,6 +21,49 @@ class Memo extends Model
             'participants' => 'array',
         ];
     }
+
+    protected static function booted(): void
+    {
+        static::created(function (Memo $memo): void {
+            \App\Services\Audit\DocumentAuditLogger::logMemo(
+                $memo,
+                'created',
+                'Dokumen Memo dibuat (Status: ' . ($memo->status ?: 'draft') . ').'
+            );
+        });
+
+        static::updated(function (Memo $memo): void {
+            if ($memo->wasChanged('status')) {
+                $status = (string) $memo->status;
+                \App\Services\Audit\DocumentAuditLogger::logMemo(
+                    $memo,
+                    \App\Services\Audit\DocumentAuditLogger::resolveStatusAction($status),
+                    \App\Services\Audit\DocumentAuditLogger::statusActionNote('Memo', $status)
+                );
+
+                return;
+            }
+
+            $dirtyKeys = array_diff(array_keys($memo->getChanges()), ['updated_at']);
+            if (! empty($dirtyKeys)) {
+                \App\Services\Audit\DocumentAuditLogger::logMemo(
+                    $memo,
+                    'updated',
+                    'Data Memo diperbarui (' . implode(', ', $dirtyKeys) . ').'
+                );
+            }
+        });
+
+        static::deleting(function (Memo $memo): void {
+            if (! \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs) {
+                \App\Services\Audit\DocumentAuditLogger::logMemo(
+                    $memo,
+                    'deleted',
+                    'Dokumen Memo dihapus.'
+                );
+            }
+        });
+    }
     public function department()
     {
         return $this->belongsTo(Department::class);
@@ -59,7 +102,10 @@ class Memo extends Model
             $trimmedReason = 'Penghapusan dokumen Memo (Status: ' . ($this->status ?: 'draft') . ')';
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $trimmedReason) {
+        \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs = true;
+
+        try {
+            return \Illuminate\Support\Facades\DB::transaction(function () use ($user, $trimmedReason) {
             $this->loadMissing([
                 'department',
                 'creator',
@@ -270,5 +316,8 @@ class Memo extends Model
 
             return $log;
         });
+        } finally {
+            \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs = false;
+        }
     }
 }

@@ -26,13 +26,13 @@ class OvertimeOrderResource extends Resource
 
     protected static ?string $navigationGroup = 'Dokumen';
 
-    protected static ?string $navigationLabel = 'Kerja Lembur (SPKL)';
+    protected static ?string $navigationLabel = 'Lembur';
 
     protected static ?string $slug = 'overtimes';
 
-    protected static ?string $modelLabel = 'Surat Perintah Kerja Lembur';
+    protected static ?string $modelLabel = 'Lembur';
 
-    protected static ?string $pluralModelLabel = 'Surat Perintah Kerja Lembur';
+    protected static ?string $pluralModelLabel = 'Lembur';
 
     protected static ?int $navigationSort = 3;
 

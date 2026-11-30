@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Widgets;
 
 use App\Filament\Admin\Resources\SppdResource;
+use App\Filament\Admin\Widgets\Concerns\AppliesDashboardFilters;
 use App\Models\Sppd;
 use Carbon\Carbon;
 use Filament\Tables;
@@ -11,6 +12,8 @@ use Filament\Widgets\TableWidget as BaseWidget;
 
 class StaffRecentTripsWidget extends BaseWidget
 {
+    use AppliesDashboardFilters;
+
     protected static ?string $heading = 'Daftar Penugasan Perjalanan Dinas (SPPD) Saya';
     protected static ?int $sort = 2;
 
@@ -31,10 +34,13 @@ class StaffRecentTripsWidget extends BaseWidget
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         $employee = $user?->employee;
 
+        $scope = $this->resolveDashboardScope();
+
         $query = Sppd::query()
             ->with(['businessTrip.memo', 'cost'])
             ->where('employee_id', $employee?->id ?? 0)
             ->latest('id');
+        $this->applyPeriodFilter($query, 'created_at', $scope);
 
         return $table
             ->query($query)

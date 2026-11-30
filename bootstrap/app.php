@@ -12,7 +12,16 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        $middleware->encryptCookies(except: [
+            (string) env('DIGIO_SESSION_COOKIE', 'digio_sessionID'),
+            'digio_sessionID',
+            'sessionId',
+        ]);
+
+        $middleware->web(append: [
+            \App\Http\Middleware\FrameAncestorsHeaders::class,
+            \App\Http\Middleware\DigioSessionAuth::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

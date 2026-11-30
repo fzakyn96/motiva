@@ -17,3 +17,11 @@ Route::get('/attachments/{path}', [\App\Http\Controllers\RecapPrintController::c
 Route::get('/verify-signature/{token}', \App\Http\Controllers\SignatureVerificationController::class)->name('signatures.verify');
 Route::get('/verify-signature/{token}/download', [\App\Http\Controllers\SignatureVerificationController::class, 'download'])->name('signatures.download');
 
+Route::get('/digio/status', function (\Illuminate\Http\Request $request) {
+    return response()->view('auth.digio-status', [
+        'reason' => (string) $request->query('reason', 'no-session'),
+        'username' => $request->query('username'),
+        'portalUrl' => (string) config('motiva.digio.portal_url', 'https://digio.pgn.co.id'),
+    ], 401);
+})->name('digio.status');
+

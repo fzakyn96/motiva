@@ -530,4 +530,56 @@ ICS;
             ->assertSee('Flowchart Kerja Lembur')
             ->assertSee('Matriks Peran');
     }
+
+    public function test_unified_travel_and_overtime_settings_page_saves_all_settings(): void
+    {
+        Role::firstOrCreate(['name' => 'HR', 'guard_name' => 'web']);
+        $hr = User::factory()->create();
+        $hr->assignRole('HR');
+
+        $this->actingAs($hr);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        Livewire::test(\App\Filament\Admin\Pages\TravelAndOvertimeSettingsPage::class)
+            ->assertSuccessful()
+            ->fillForm([
+                'form_filler_role' => 'Staff',
+                'transport_manfee_percent' => 4.5,
+                'travel_manfee_percent' => 5.5,
+                'allowed_creator_roles' => ['HR', 'Manager'],
+                'fs_number' => '05',
+                'revision_number' => '02',
+                'max_daily_hours_weekday' => 4,
+                'max_weekly_hours' => 18,
+                'compliance_mode' => 'warning',
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame('Staff', \App\Models\SppdSetting::current()->form_filler_role);
+        $this->assertEquals(4.5, \App\Models\ReimbursementSetting::current()->transport_manfee_percent);
+        $this->assertSame('02', OvertimeSetting::current()->revision_number);
+
+        Livewire::test(\App\Livewire\NationalHolidayManager::class)
+            ->assertSuccessful();
+    }
+
+    public function test_dynamic_overtime_calculation_parameters_from_settings(): void
+    {
+        OvertimeSetting::current()->update([
+            'monthly_divisor_hours' => 160,
+            'tariff_base_percentage' => 80,
+            'weekday_first_hour_multiplier' => 2.0,
+            'weekday_next_hour_multiplier' => 2.5,
+            'rounding_mode' => 'up',
+        ]);
+
+        $calc = app(\App\Services\Overtime\OvertimeCalculatorService::class);
+
+        // UD = 4,000,000, TP = 2,000,000 -> 80% * 6,000,000 / 160 = 30,000 > 4,000,000 / 160 = 25,000
+        $this->assertEquals(30000.0, $calc->calculateHourlyTariff(4000000, 2000000));
+        // 3 hours on N: 2.0 + 2 * 2.5 = 7.0
+        $this->assertSame(7.0, $calc->calculateMultiplier(3, 'N'));
+        $this->assertSame(1001.0, $calc->roundAmount(1000.1));
+    }
 }

@@ -213,10 +213,11 @@ class OfficialTravelRecap extends Model
     public function recalculateTotals(): void
     {
         $totalWorkCost = (float) $this->items()->sum('amount');
-        $maxPercent = (float) ReimbursementSetting::current()->travel_manfee_percent;
+        $setting = ReimbursementSetting::current();
+        $maxPercent = (float) $setting->travel_manfee_percent;
         $rawPercent = (float) ($this->manfee_percent ?? $maxPercent);
         $percent = max(0.0, min($rawPercent, $maxPercent));
-        $manfeeAmount = round($totalWorkCost * ($percent / 100), 0);
+        $manfeeAmount = $setting->roundManfee($totalWorkCost * ($percent / 100));
 
         $this->total_work_cost = $totalWorkCost;
         $this->manfee_percent = $percent;

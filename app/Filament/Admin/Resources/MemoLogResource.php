@@ -21,7 +21,7 @@ class MemoLogResource extends Resource
     protected static ?int $navigationSort = 1;
     protected static ?string $navigationLabel = 'Log Memo';
     protected static ?string $modelLabel = 'Log Memo';
-    protected static ?string $pluralModelLabel = 'Log Audit Penghapusan Memo';
+    protected static ?string $pluralModelLabel = 'Log Aktivitas & Audit Memo';
 
     public static function getNavigationBadge(): ?string
     {
@@ -37,12 +37,12 @@ class MemoLogResource extends Resource
 
     public static function getNavigationBadgeColor(): string | array | null
     {
-        return 'danger';
+        return 'info';
     }
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return 'Riwayat audit penghapusan Memo yang telah disetujui';
+        return 'Riwayat aktivitas & audit seluruh dokumen Memo';
     }
 
     public static function shouldRegisterNavigation(): bool
@@ -193,11 +193,18 @@ class MemoLogResource extends Resource
             ->defaultSort('created_at', 'desc')
             ->columns([
                 Tables\Columns\TextColumn::make('created_at')
-                    ->label('Waktu Dihapus')
+                    ->label('Waktu Aktivitas')
                     ->dateTime('d/m/Y H:i')
                     ->sortable()
                     ->icon('heroicon-m-clock')
                     ->color('gray'),
+
+                Tables\Columns\TextColumn::make('action')
+                    ->label('Aktivitas')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::formatActionLabel($state))
+                    ->color(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::actionBadgeColor($state))
+                    ->sortable(),
 
                 Tables\Columns\TextColumn::make('nomor_memo')
                     ->label('Nomor Memo')
@@ -240,29 +247,32 @@ class MemoLogResource extends Resource
                     }),
 
                 Tables\Columns\TextColumn::make('deleted_by_name')
-                    ->label('Dihapus Oleh')
+                    ->label('Dilakukan Oleh')
                     ->searchable()
                     ->description(fn (MemoLog $record): string => $record->deleted_by_role ? "Role: {$record->deleted_by_role}" : '')
                     ->weight(FontWeight::SemiBold),
 
                 Tables\Columns\TextColumn::make('deletion_reason')
-                    ->label('Alasan Penghapusan')
+                    ->label('Keterangan / Alasan')
                     ->searchable()
                     ->wrap()
-                    ->color('danger')
                     ->weight(FontWeight::Medium),
             ])
-            ->filters([])
+            ->filters([
+                Tables\Filters\SelectFilter::make('action')
+                    ->label('Aktivitas')
+                    ->options(\App\Services\Audit\DocumentAuditLogger::actionFilterOptions()),
+            ])
             ->actions([
                 Tables\Actions\ViewAction::make()
                     ->label('Detail Audit')
                     ->icon('heroicon-o-eye')
                     ->color('primary')
-                    ->modalHeading('Detail Audit Trail Penghapusan Memo'),
+                    ->modalHeading('Detail Aktivitas & Audit Trail Memo'),
             ])
             ->bulkActions([])
-            ->emptyStateHeading('Belum Ada Riwayat Penghapusan Memo')
-            ->emptyStateDescription('Setiap penghapusan Memo yang telah disetujui oleh HR akan tercatat secara otomatis di halaman Log Memo ini.')
+            ->emptyStateHeading('Belum Ada Riwayat Aktivitas Memo')
+            ->emptyStateDescription('Setiap pembuatan, perubahan, pengajuan, persetujuan, penolakan, maupun penghapusan Memo akan tercatat secara otomatis di sini.')
             ->emptyStateIcon('heroicon-o-shield-check');
     }
 

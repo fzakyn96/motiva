@@ -106,10 +106,12 @@ class OvertimeRecap extends Model
         $totalShift = 0.0;
         $totalNonShift = 0.0;
 
+        $calculator = app(\App\Services\Overtime\OvertimeCalculatorService::class);
+
         foreach ($grouped as $empId => $totals) {
-            // Per Excel Sheet 1 & 2/3: per-employee monthly amount is rounded to nearest integer Rupiah
-            $shiftAmt = round($totals['shift_amount'], 0);
-            $nonShiftAmt = round($totals['non_shift_amount'], 0);
+            // Per-employee monthly rounding follows OvertimeSetting::rounding_mode
+            $shiftAmt = $calculator->roundAmount($totals['shift_amount']);
+            $nonShiftAmt = $calculator->roundAmount($totals['non_shift_amount']);
             $lineTotal = $shiftAmt + $nonShiftAmt;
 
             $this->items()->create([

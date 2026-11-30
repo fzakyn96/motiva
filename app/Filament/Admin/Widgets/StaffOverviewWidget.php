@@ -3,13 +3,20 @@
 namespace App\Filament\Admin\Widgets;
 
 use App\Filament\Admin\Pages\SignatureSettingsPage;
+use App\Filament\Admin\Resources\OvertimeOrderResource;
+use App\Filament\Admin\Resources\SppdCostResource;
 use App\Filament\Admin\Resources\SppdResource;
+use App\Filament\Admin\Widgets\Concerns\AppliesDashboardFilters;
+use App\Models\OvertimeOrder;
 use App\Models\Sppd;
+use App\Models\SppdCost;
 use Filament\Widgets\StatsOverviewWidget as BaseWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
 
 class StaffOverviewWidget extends BaseWidget
 {
+    use AppliesDashboardFilters;
+
     protected static ?string $pollingInterval = '30s';
     protected static ?int $sort = 1;
 
@@ -34,42 +41,65 @@ class StaffOverviewWidget extends BaseWidget
             return [];
         }
 
+        $scope = $this->resolveDashboardScope();
+
         // 1. SPPD Saya
         $sppdQuery = Sppd::where('employee_id', $employee->id);
+        $this->applyPeriodFilter($sppdQuery, 'created_at', $scope);
         $totalSppd = (clone $sppdQuery)->count();
         $approvedSppd = (clone $sppdQuery)->where('status', 'approved')->count();
         $draftSppd = (clone $sppdQuery)->where('status', 'draft')->count();
         $pendingSppd = (clone $sppdQuery)->where('status', 'pending')->count();
 
-        // 2. Status Tanda Tangan
+        // 2. Biaya SPPD Saya
+        $costQuery = SppdCost::whereHas('sppd', fn ($q) => $q->where('employee_id', $employee->id));
+        $this->applyPeriodFilter($costQuery, 'created_at', $scope);
+        $totalCostDocs = (clone $costQuery)->count();
+        $pendingCostDocs = (clone $costQuery)->where('status', 'pending')->count();
+        $approvedCostAmount = (float) (clone $costQuery)->where('status', 'approved')->sum('total_cost');
+
+        // 3. Lembur Saya (SPKL)
+        $otQuery = OvertimeOrder::where('employee_id', $employee->id);
+        $this->applyPeriodFilter($otQuery, 'overtime_date', $scope);
+        $totalOvertime = (clone $otQuery)->count();
+        $awaitingReportOt = (clone $otQuery)->where('status', 'command_approved')->count();
+        $approvedOvertimePay = (float) (clone $otQuery)->where('status', 'approved')->sum('overtime_pay');
+
+        // 4. Status Tanda Tangan
         $hasSignature = $user->hasConfiguredSignature();
 
         return [
-            Stat::make('Total SPPD Saya', $totalSppd)
+            Stat::make('SPPD Saya', $totalSppd)
                 ->description($draftSppd > 0
                     ? "{$draftSppd} Draf perlu dilengkapi • {$pendingSppd} Proses"
-                    : "{$approvedSppd} SPPD telah disetujui")
+                    : "{$approvedSppd} Disetujui • {$pendingSppd} Proses")
                 ->descriptionIcon($draftSppd > 0 ? 'heroicon-m-exclamation-circle' : 'heroicon-m-paper-airplane')
                 ->color($draftSppd > 0 ? 'warning' : 'info')
-                ->chart([1, 2, 3, 4, $totalSppd])
-                ->url(SppdResource::getUrl('index')),
+                ->url(SppdResource::canViewAny() ? SppdResource::getUrl('index') : null),
 
-            Stat::make('SPPD Disetujui', $approvedSppd)
-                ->description($pendingSppd > 0
-                    ? "{$pendingSppd} Menunggu persetujuan atasan"
-                    : 'Siap dicetak & digunakan dinas')
-                ->descriptionIcon('heroicon-m-check-badge')
-                ->color('success')
-                ->chart([1, 2, 2, 3, $approvedSppd])
-                ->url(SppdResource::getUrl('index')),
+            Stat::make('Biaya SPPD Saya', $totalCostDocs)
+                ->description($pendingCostDocs > 0
+                    ? "{$pendingCostDocs} Menunggu persetujuan Anda"
+                    : 'Total disetujui: Rp ' . number_format($approvedCostAmount, 0, ',', '.'))
+                ->descriptionIcon($pendingCostDocs > 0 ? 'heroicon-m-clock' : 'heroicon-m-banknotes')
+                ->color($pendingCostDocs > 0 ? 'warning' : 'success')
+                ->url(SppdCostResource::canViewAny() ? SppdCostResource::getUrl('index') : null),
 
-            Stat::make('Tanda Tangan Digital', $hasSignature ? 'Siap Digunakan' : 'Belum Diatur')
+            Stat::make('Kerja Lembur (SPKL)', $totalOvertime)
+                ->description($awaitingReportOt > 0
+                    ? "{$awaitingReportOt} Perlu isi pertanggungjawaban (Bag. B)"
+                    : 'Nilai disetujui: Rp ' . number_format(round($approvedOvertimePay, 0), 0, ',', '.'))
+                ->descriptionIcon($awaitingReportOt > 0 ? 'heroicon-m-pencil-square' : 'heroicon-m-clock')
+                ->color($awaitingReportOt > 0 ? 'warning' : 'primary')
+                ->url(OvertimeOrderResource::canViewAny() ? OvertimeOrderResource::getUrl('index') : null),
+
+            Stat::make('Tanda Tangan Digital', $hasSignature ? 'Aktif' : 'Belum Diatur')
                 ->description($hasSignature
                     ? 'Metode: ' . $user->getSignatureMethodLabel()
                     : 'Klik untuk mengatur tanda tangan digital')
                 ->descriptionIcon($hasSignature ? 'heroicon-m-check-badge' : 'heroicon-m-identification')
                 ->color($hasSignature ? 'success' : 'danger')
-                ->url(SignatureSettingsPage::getUrl()),
+                ->url(SignatureSettingsPage::canAccess() ? SignatureSettingsPage::getUrl() : null),
         ];
     }
 }

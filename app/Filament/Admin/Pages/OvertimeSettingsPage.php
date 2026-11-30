@@ -28,7 +28,7 @@ class OvertimeSettingsPage extends Page implements HasForms
 
     protected static ?string $navigationGroup = 'Pengaturan';
 
-    protected static ?int $navigationSort = 4;
+    protected static ?int $navigationSort = 2;
 
     protected static string $view = 'filament.pages.overtime-settings';
 
@@ -56,6 +56,15 @@ class OvertimeSettingsPage extends Page implements HasForms
             'max_weekly_hours' => $setting->max_weekly_hours ?: 18.0,
             'compliance_mode' => $setting->compliance_mode ?: 'warning',
             'compliance_notes' => $setting->compliance_notes,
+            'monthly_divisor_hours' => $setting->monthly_divisor_hours ?: 173.0,
+            'tariff_base_percentage' => $setting->tariff_base_percentage ?: 75.0,
+            'weekday_first_hour_multiplier' => $setting->weekday_first_hour_multiplier ?: 1.5,
+            'weekday_next_hour_multiplier' => $setting->weekday_next_hour_multiplier ?: 2.0,
+            'holiday_tier1_max_hours' => $setting->holiday_tier1_max_hours ?: 8.0,
+            'holiday_tier1_multiplier' => $setting->holiday_tier1_multiplier ?: 2.0,
+            'holiday_tier2_multiplier' => $setting->holiday_tier2_multiplier ?: 3.0,
+            'holiday_tier3_multiplier' => $setting->holiday_tier3_multiplier ?: 4.0,
+            'rounding_mode' => $setting->rounding_mode ?: 'nearest',
         ]);
     }
 
@@ -128,6 +137,91 @@ class OvertimeSettingsPage extends Page implements HasForms
                             ->columnSpanFull(),
                     ])
                     ->columns(['default' => 1, 'md' => 3]),
+
+                Section::make('Parameter Rumus Upah Sejam & Koefisien Pengali (Dinamis)')
+                    ->icon('heroicon-o-calculator')
+                    ->iconColor('success')
+                    ->description('Atur pembagi upah sejam, persentase basis tarif, koefisien jam lembur hari kerja (N) & hari libur (L), serta metode pembulatan rekap.')
+                    ->schema([
+                        TextInput::make('monthly_divisor_hours')
+                            ->label('Pembagi Upah Sejam (Jam/Bulan)')
+                            ->numeric()
+                            ->step('0.01')
+                            ->minValue(1)
+                            ->default(173)
+                            ->helperText('Standar PP 35/2021 adalah 173 jam/bulan.')
+                            ->required(),
+                        TextInput::make('tariff_base_percentage')
+                            ->label('Persentase Basis Tariff I (%)')
+                            ->numeric()
+                            ->step('0.01')
+                            ->minValue(1)
+                            ->maxValue(100)
+                            ->suffix('%')
+                            ->default(75)
+                            ->helperText('Rumus Tariff Valid: MAX(Persentase% × (UD + TP) / Pembagi, UD / Pembagi).')
+                            ->required(),
+                        Select::make('rounding_mode')
+                            ->label('Pembulatan Nilai Rekap Bulanan')
+                            ->options([
+                                'nearest' => 'Bulat ke Rupiah Terdekat (Standar Excel)',
+                                'up' => 'Bulat ke Atas (Ceil)',
+                                'down' => 'Bulat ke Bawah (Floor)',
+                                'none' => 'Tanpa Pembulatan (2 Desimal)',
+                            ])
+                            ->default('nearest')
+                            ->helperText('Diterapkan pada total per pegawai di Rekapitulasi Bulanan.')
+                            ->required(),
+                        TextInput::make('weekday_first_hour_multiplier')
+                            ->label('Koefisien Jam ke-1 Hari Kerja (N)')
+                            ->numeric()
+                            ->step('0.1')
+                            ->suffix('×')
+                            ->default(1.5)
+                            ->helperText('Pengali untuk 1 jam pertama lembur pada hari kerja normal.')
+                            ->required(),
+                        TextInput::make('weekday_next_hour_multiplier')
+                            ->label('Koefisien Jam ke-2+ Hari Kerja (N)')
+                            ->numeric()
+                            ->step('0.1')
+                            ->suffix('×')
+                            ->default(2.0)
+                            ->helperText('Pengali untuk jam ke-2 dan seterusnya pada hari kerja normal.')
+                            ->required(),
+                        TextInput::make('holiday_tier1_max_hours')
+                            ->label('Batas Jam Tier 1 Hari Libur (L)')
+                            ->numeric()
+                            ->step('1')
+                            ->suffix('Jam')
+                            ->default(8)
+                            ->helperText('Sistem 5 hari kerja: 8 jam (Tier 1). Sistem 6 hari kerja: 7 jam.')
+                            ->required(),
+                        TextInput::make('holiday_tier1_multiplier')
+                            ->label('Koefisien Tier 1 Hari Libur (L)')
+                            ->numeric()
+                            ->step('0.1')
+                            ->suffix('×')
+                            ->default(2.0)
+                            ->helperText('Pengali untuk jam ke-1 s.d. batas Tier 1 (default 2×).')
+                            ->required(),
+                        TextInput::make('holiday_tier2_multiplier')
+                            ->label('Koefisien Tier 2 Hari Libur (L)')
+                            ->numeric()
+                            ->step('0.1')
+                            ->suffix('×')
+                            ->default(3.0)
+                            ->helperText('Pengali untuk 1 jam tepat setelah Tier 1 (jam ke-9 = 3×).')
+                            ->required(),
+                        TextInput::make('holiday_tier3_multiplier')
+                            ->label('Koefisien Tier 3 Hari Libur (L)')
+                            ->numeric()
+                            ->step('0.1')
+                            ->suffix('×')
+                            ->default(4.0)
+                            ->helperText('Pengali untuk jam setelah Tier 2 (jam ke-10 dst. = 4×).')
+                            ->required(),
+                    ])
+                    ->columns(['default' => 1, 'md' => 3]),
             ])
             ->statePath('data');
     }
@@ -148,6 +242,15 @@ class OvertimeSettingsPage extends Page implements HasForms
             'max_weekly_hours' => $state['max_weekly_hours'] ?? 18,
             'compliance_mode' => $state['compliance_mode'] ?? 'warning',
             'compliance_notes' => $state['compliance_notes'] ?? null,
+            'monthly_divisor_hours' => $state['monthly_divisor_hours'] ?? 173,
+            'tariff_base_percentage' => $state['tariff_base_percentage'] ?? 75,
+            'weekday_first_hour_multiplier' => $state['weekday_first_hour_multiplier'] ?? 1.5,
+            'weekday_next_hour_multiplier' => $state['weekday_next_hour_multiplier'] ?? 2.0,
+            'holiday_tier1_max_hours' => $state['holiday_tier1_max_hours'] ?? 8,
+            'holiday_tier1_multiplier' => $state['holiday_tier1_multiplier'] ?? 2.0,
+            'holiday_tier2_multiplier' => $state['holiday_tier2_multiplier'] ?? 3.0,
+            'holiday_tier3_multiplier' => $state['holiday_tier3_multiplier'] ?? 4.0,
+            'rounding_mode' => $state['rounding_mode'] ?? 'nearest',
         ]);
 
         Notification::make()

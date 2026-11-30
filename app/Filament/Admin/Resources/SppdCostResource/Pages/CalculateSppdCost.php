@@ -90,6 +90,13 @@ class CalculateSppdCost extends Page implements HasForms
             : 'single';
         $formData['target_sppd_ids'] = ! empty($requestedIds) ? $requestedIds : $siblingIds;
 
+        $hasCategoryEvidence = ! empty($cost?->transport_evidence)
+            || ! empty($cost?->per_diem_evidence)
+            || ! empty($cost?->other_evidence);
+        $formData['evidence_upload_mode'] = ($hasCategoryEvidence && empty($cost?->general_evidence))
+            ? 'per_category'
+            : 'combined';
+
         $this->form->fill($formData);
         $this->calculateFormTotals();
     }

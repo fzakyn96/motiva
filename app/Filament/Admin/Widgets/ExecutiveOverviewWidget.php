@@ -5,25 +5,33 @@ namespace App\Filament\Admin\Widgets;
 use App\Filament\Admin\Resources\MemoApprovalResource;
 use App\Filament\Admin\Resources\OfficialTravelApprovalResource;
 use App\Filament\Admin\Resources\OfficialTravelRecapResource;
+use App\Filament\Admin\Resources\OvertimeApprovalResource;
+use App\Filament\Admin\Resources\OvertimeOrderResource;
+use App\Filament\Admin\Resources\OvertimeRecapResource;
 use App\Filament\Admin\Resources\SppdApprovalResource;
 use App\Filament\Admin\Resources\SppdCostApprovalResource;
 use App\Filament\Admin\Resources\SppdCostResource;
 use App\Filament\Admin\Resources\SppdResource;
 use App\Filament\Admin\Resources\TransportAccommodationApprovalResource;
 use App\Filament\Admin\Resources\TransportAccommodationRecapResource;
+use App\Filament\Admin\Widgets\Concerns\AppliesDashboardFilters;
 use App\Models\ApprovalRequest;
 use App\Models\Memo;
 use App\Models\OfficialTravelRecap;
+use App\Models\OvertimeOrder;
+use App\Models\OvertimeRecap;
 use App\Models\Sppd;
 use App\Models\SppdCost;
 use App\Models\TransportAccommodationRecap;
-use Filament\Widgets\StatsOverviewWidget as BaseWidget;
-use Filament\Widgets\StatsOverviewWidget\Stat;
+use Filament\Widgets\Widget;
 use Illuminate\Database\Eloquent\Builder;
 
-class ExecutiveOverviewWidget extends BaseWidget
+class ExecutiveOverviewWidget extends Widget
 {
-    protected static ?string $pollingInterval = '30s';
+    use AppliesDashboardFilters;
+
+    protected static string $view = 'filament.widgets.executive-overview-widget';
+
     protected static ?int $sort = 1;
 
     protected int | string | array $columnSpan = 'full';
@@ -35,7 +43,7 @@ class ExecutiveOverviewWidget extends BaseWidget
         return $user->hasAnyRole(['Division Head', 'Manager', 'Supervisor', 'Superadmin', 'Admin', 'HR']);
     }
 
-    protected function getStats(): array
+    public function getCards(): array
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         $employee = $user?->employee;
@@ -124,49 +132,53 @@ class ExecutiveOverviewWidget extends BaseWidget
         $cntPendingMemo = $pendingMemo->count();
         $cntPendingSppd = $pendingSppd->count();
         $cntPendingSppdCost = $pendingSppdCost->count();
-        $cntPendingTransport = $pendingTransport->count();
-        $cntPendingTravel = $pendingTravel->count();
+        $cntPendingTransport = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($pendingTransport, $user);
+        $cntPendingTravel = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($pendingTravel, $user);
         $cntPendingRecap = $cntPendingTransport + $cntPendingTravel;
+        $cntPendingOvertime = OvertimeApprovalResource::canViewAny()
+            ? OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count()
+            : 0;
 
         $totalPending = match (true) {
             $isSupervisorOnly => $cntPendingSppd,
             $isDivisionHeadOnly => $cntPendingRecap,
-            default => $cntPendingMemo + $cntPendingSppd + $cntPendingSppdCost + $cntPendingRecap,
+            default => $cntPendingMemo + $cntPendingSppd + $cntPendingSppdCost + $cntPendingRecap + $cntPendingOvertime,
         };
 
-        // 2. SPPD Stats
+        $scope = $this->resolveDashboardScope();
+        $filterWorkAreaId = $scope['workAreaId'];
+
+        // 2. SPPD Stats (respecting Dashboard period & work area filter)
         $sppdQuery = Sppd::query();
-        if (! $isAllAccess && $employee) {
+        if ($filterWorkAreaId) {
+            $sppdQuery->whereHas('employee', fn (Builder $q) => $q->where('work_area_id', $filterWorkAreaId));
+        } elseif (! $isAllAccess && $employee) {
             $sppdQuery->whereHas('employee', function (Builder $q) use ($employee) {
-                if ($employee->work_area_id) {
-                    $q->where('work_area_id', $employee->work_area_id);
-                } else {
-                    $q->where('department_id', $employee->department_id)
-                        ->orWhere('manager_id', $employee->id)
-                        ->orWhere('id', $employee->id);
-                }
+                $q->where('department_id', $employee->department_id)
+                    ->orWhere('manager_id', $employee->id)
+                    ->orWhere('id', $employee->id);
             });
         }
+        $this->applyPeriodFilter($sppdQuery, 'created_at', $scope);
         $approvedSppdCount = (clone $sppdQuery)->where('status', 'approved')->count();
         $pendingSppdDocCount = (clone $sppdQuery)->where('status', 'pending')->count();
         $uncalculatedSppdCount = (clone $sppdQuery)->where('status', 'approved')->doesntHave('cost')->count();
         $totalSppdCount = (clone $sppdQuery)->count();
 
         // 3. Biaya SPPD
-        $sppdCostQuery = SppdCost::whereHas('sppd', function (Builder $q) use ($isAllAccess, $employee) {
+        $sppdCostQuery = SppdCost::whereHas('sppd', function (Builder $q) use ($isAllAccess, $filterWorkAreaId, $employee) {
             $q->where('status', 'approved');
-            if (! $isAllAccess && $employee) {
+            if ($filterWorkAreaId) {
+                $q->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $filterWorkAreaId));
+            } elseif (! $isAllAccess && $employee) {
                 $q->whereHas('employee', function (Builder $eq) use ($employee) {
-                    if ($employee->work_area_id) {
-                        $eq->where('work_area_id', $employee->work_area_id);
-                    } else {
-                        $eq->where('department_id', $employee->department_id)
-                            ->orWhere('manager_id', $employee->id)
-                            ->orWhere('id', $employee->id);
-                    }
+                    $eq->where('department_id', $employee->department_id)
+                        ->orWhere('manager_id', $employee->id)
+                        ->orWhere('id', $employee->id);
                 });
             }
         });
+        $this->applyPeriodFilter($sppdCostQuery, 'created_at', $scope);
         $totalSppdCost = (float) $sppdCostQuery->sum('total_cost');
 
         // 4. Rekap Tiket & Akomodasi vs Rekap Perjalanan Dinas (terpisah)
@@ -176,83 +188,402 @@ class ExecutiveOverviewWidget extends BaseWidget
             $transportQuery->where('department_id', $employee->department_id);
             $travelQuery->where('department_id', $employee->department_id);
         }
+        $this->applyPeriodFilter($transportQuery, 'created_at', $scope);
+        $this->applyPeriodFilter($travelQuery, 'created_at', $scope);
         $totalTransportAmount = (float) $transportQuery->sum('grand_total');
         $totalTransportCount = $transportQuery->count();
         $totalTravelAmount = (float) $travelQuery->sum('grand_total');
         $totalTravelCount = $travelQuery->count();
 
-        // Target URLs berdasarkan peran
+        // 5. Lembur (SPKL) & Rekap Bulanan Lembur
+        $overtimeQuery = OvertimeOrderResource::canViewAny()
+            ? OvertimeOrderResource::getEloquentQuery()
+            : OvertimeOrder::query()->whereRaw('1 = 0');
+        if ($filterWorkAreaId) {
+            $overtimeQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $filterWorkAreaId));
+        }
+        $this->applyPeriodFilter($overtimeQuery, 'overtime_date', $scope);
+        $approvedOvertimeCount = (clone $overtimeQuery)->where('status', 'approved')->count();
+        $activeOvertimeCount = (clone $overtimeQuery)->whereIn('status', ['command_pending', 'command_approved', 'report_pending'])->count();
+        $totalOvertimePay = (float) (clone $overtimeQuery)->where('status', 'approved')->sum('overtime_pay');
+
+        $overtimeRecapQuery = OvertimeRecapResource::canViewAny()
+            ? OvertimeRecapResource::getEloquentQuery()
+            : OvertimeRecap::query()->whereRaw('1 = 0');
+        if ($scope['periodScope'] === 'month') {
+            $overtimeRecapQuery->where('period_year', $scope['periodYear'])->where('period_month', $scope['periodMonth']);
+        } elseif ($scope['periodScope'] === 'year') {
+            $overtimeRecapQuery->where('period_year', $scope['periodYear']);
+        }
+        $totalOvertimeRecapCount = (clone $overtimeRecapQuery)->count();
+        $totalOvertimeRecapAmount = (float) (clone $overtimeRecapQuery)->sum('grand_total');
+
+        // Target URLs berdasarkan peran (selalu cek canViewAny agar bebas 403 Forbidden)
         $approvalUrl = match (true) {
-            $isSupervisorOnly => SppdApprovalResource::getUrl('index'),
-            $isDivisionHeadOnly => $cntPendingTransport > 0
-                ? TransportAccommodationApprovalResource::getUrl('index')
-                : OfficialTravelApprovalResource::getUrl('index'),
-            $cntPendingMemo > 0 => MemoApprovalResource::getUrl('index'),
-            $cntPendingSppd > 0 => SppdApprovalResource::getUrl('index'),
-            $cntPendingSppdCost > 0 => SppdCostApprovalResource::getUrl('index'),
-            $cntPendingTransport > 0 => TransportAccommodationApprovalResource::getUrl('index'),
-            default => OfficialTravelApprovalResource::getUrl('index'),
+            $isSupervisorOnly && SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
+            $isDivisionHeadOnly && $cntPendingTransport > 0 && TransportAccommodationApprovalResource::canViewAny() => TransportAccommodationApprovalResource::getUrl('index'),
+            $isDivisionHeadOnly && OfficialTravelApprovalResource::canViewAny() => OfficialTravelApprovalResource::getUrl('index'),
+            $cntPendingMemo > 0 && MemoApprovalResource::canViewAny() => MemoApprovalResource::getUrl('index'),
+            $cntPendingSppd > 0 && SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
+            $cntPendingSppdCost > 0 && SppdCostApprovalResource::canViewAny() => SppdCostApprovalResource::getUrl('index'),
+            $cntPendingOvertime > 0 && OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
+            $cntPendingTransport > 0 && TransportAccommodationApprovalResource::canViewAny() => TransportAccommodationApprovalResource::getUrl('index'),
+            $cntPendingTravel > 0 && OfficialTravelApprovalResource::canViewAny() => OfficialTravelApprovalResource::getUrl('index'),
+            $isHrOrAdmin && MemoApprovalResource::canViewAny() => MemoApprovalResource::getUrl('index'),
+            OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
+            SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
+            default => null,
         };
 
         $sppdUrl = $isDivisionHeadOnly
             ? null
-            : ($isHrOrAdmin ? SppdResource::getUrl('index') : SppdApprovalResource::getUrl('index'));
+            : ($isHrOrAdmin && SppdResource::canViewAny()
+                ? SppdResource::getUrl('index')
+                : (SppdApprovalResource::canViewAny() ? SppdApprovalResource::getUrl('index') : null));
 
-        $costUrl = $isDivisionHeadOnly || $isSupervisorOnly
+        $costUrl = ($isDivisionHeadOnly || $isSupervisorOnly)
             ? null
-            : ($isHrOrAdmin ? SppdCostResource::getUrl('index') : SppdCostApprovalResource::getUrl('index'));
+            : ($isHrOrAdmin && SppdCostResource::canViewAny()
+                ? SppdCostResource::getUrl('index')
+                : (SppdCostApprovalResource::canViewAny() ? SppdCostApprovalResource::getUrl('index') : null));
 
         $transportUrl = $isSupervisorOnly
             ? null
-            : ($isHrOrAdmin ? TransportAccommodationRecapResource::getUrl('index') : TransportAccommodationApprovalResource::getUrl('index'));
+            : ($isHrOrAdmin && TransportAccommodationRecapResource::canViewAny()
+                ? TransportAccommodationRecapResource::getUrl('index')
+                : (TransportAccommodationApprovalResource::canViewAny() ? TransportAccommodationApprovalResource::getUrl('index') : null));
 
         $travelUrl = $isSupervisorOnly
             ? null
-            : ($isHrOrAdmin ? OfficialTravelRecapResource::getUrl('index') : OfficialTravelApprovalResource::getUrl('index'));
+            : ($isHrOrAdmin && OfficialTravelRecapResource::canViewAny()
+                ? OfficialTravelRecapResource::getUrl('index')
+                : (OfficialTravelApprovalResource::canViewAny() ? OfficialTravelApprovalResource::getUrl('index') : null));
 
-        $approvalDesc = match (true) {
-            $isSupervisorOnly => $totalPending > 0 ? "{$cntPendingSppd} SPPD perlu verifikasi" : 'Semua terverifikasi',
-            $isDivisionHeadOnly => $totalPending > 0 ? "{$cntPendingTransport} Tiket • {$cntPendingTravel} Dinas" : 'Semua disetujui',
-            default => $totalPending > 0 ? "{$cntPendingMemo} Memo • {$cntPendingSppd} SPPD • {$cntPendingSppdCost} Biaya • {$cntPendingRecap} Rekap" : 'Semua sudah ditinjau',
+        $overtimeUrl = match (true) {
+            $cntPendingOvertime > 0 && OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
+            OvertimeOrderResource::canViewAny() => OvertimeOrderResource::getUrl('index'),
+            OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
+            default => null,
         };
 
+        $overtimeRecapUrl = OvertimeRecapResource::canViewAny()
+            ? OvertimeRecapResource::getUrl('index')
+            : null;
+
+        $pendingParts = array_values(array_filter([
+            $cntPendingMemo > 0 ? "{$cntPendingMemo} Memo" : null,
+            $cntPendingSppd > 0 ? "{$cntPendingSppd} SPPD" : null,
+            $cntPendingSppdCost > 0 ? "{$cntPendingSppdCost} Biaya" : null,
+            $cntPendingOvertime > 0 ? "{$cntPendingOvertime} Lembur" : null,
+            $cntPendingRecap > 0 ? "{$cntPendingRecap} Rekap" : null,
+        ]));
+
+        $approvalSub = match (true) {
+            $isSupervisorOnly => $totalPending > 0 ? "{$cntPendingSppd} SPPD menunggu" : 'Semua terverifikasi',
+            $isDivisionHeadOnly => $totalPending > 0
+                ? implode(' • ', array_filter([
+                    $cntPendingTransport > 0 ? "{$cntPendingTransport} Tiket" : null,
+                    $cntPendingTravel > 0 ? "{$cntPendingTravel} Dinas" : null,
+                ]))
+                : 'Semua disetujui',
+            default => ! empty($pendingParts) ? implode(' • ', $pendingParts) : 'Semua sudah ditinjau',
+        };
+
+        $sppdApprovedQuery = (clone $sppdQuery)->where('status', 'approved');
+        $overtimeApprovedQuery = (clone $overtimeQuery)->where('status', 'approved');
+
+        $sparkApproval = $this->buildSparklineFromCounts($scope, [
+            $cntPendingMemo,
+            $cntPendingSppd,
+            $cntPendingSppdCost,
+            $cntPendingOvertime,
+            $cntPendingTransport,
+            $cntPendingTravel,
+        ]);
+        $sparkSppd = $this->buildSparkline($sppdApprovedQuery, 'created_at', null, $scope);
+        $sparkCost = $this->buildSparkline($sppdCostQuery, 'created_at', 'total_cost', $scope);
+        $sparkOvertime = $this->buildSparkline($overtimeApprovedQuery, 'overtime_date', $isSupervisorOnly ? null : 'overtime_pay', $scope);
+        $sparkTransport = $this->buildSparkline($transportQuery, 'created_at', 'grand_total', $scope);
+        $sparkTravel = $this->buildSparkline($travelQuery, 'created_at', 'grand_total', $scope);
+        $sparkOvertimeRecap = $this->buildSparkline($overtimeRecapQuery, 'created_at', 'grand_total', $scope);
+
+        $approvalCard = [
+            'label' => 'Antrian Persetujuan',
+            'value' => number_format($totalPending, 0, ',', '.'),
+            'sub' => $approvalSub,
+            'badge' => $totalPending > 0 ? 'Perlu Aksi' : 'Selesai',
+            'badgeTone' => $totalPending > 0 ? 'amber' : 'emerald',
+            'icon' => $totalPending > 0 ? 'heroicon-o-clock' : 'heroicon-o-check-badge',
+            'tone' => $totalPending > 0 ? 'amber' : 'emerald',
+            'url' => $approvalUrl,
+            'spark' => $sparkApproval,
+        ];
+
+        $sppdSub = "{$totalSppdCount} total SPPD";
+        $sppdBadge = $pendingSppdDocCount > 0 ? "{$pendingSppdDocCount} Proses" : null;
+
+        $costSub = 'Total biaya disetujui';
+        $costBadge = ($uncalculatedSppdCount > 0 && $costUrl) ? "{$uncalculatedSppdCount} Belum Hitung" : null;
+
+        $overtimeSub = "{$approvedOvertimeCount} SPKL disetujui";
+        $overtimeBadge = $cntPendingOvertime > 0
+            ? "{$cntPendingOvertime} Antrean"
+            : ($activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null);
+
+        $transportSub = "{$totalTransportCount} dokumen";
+        $transportBadge = $cntPendingTransport > 0 ? "{$cntPendingTransport} Pending" : null;
+
+        $travelSub = "{$totalTravelCount} dokumen";
+        $travelBadge = $cntPendingTravel > 0 ? "{$cntPendingTravel} Pending" : null;
+
+        if ($isSupervisorOnly) {
+            return [
+                $approvalCard,
+                [
+                    'label' => 'Perjalanan Dinas (SPPD)',
+                    'value' => number_format($approvedSppdCount, 0, ',', '.'),
+                    'sub' => $sppdSub,
+                    'badge' => $sppdBadge,
+                    'badgeTone' => 'amber',
+                    'icon' => 'heroicon-o-paper-airplane',
+                    'tone' => 'blue',
+                    'url' => $sppdUrl,
+                    'spark' => $sparkSppd,
+                ],
+                [
+                    'label' => 'Kerja Lembur (SPKL)',
+                    'value' => number_format($approvedOvertimeCount, 0, ',', '.'),
+                    'sub' => 'SPKL disetujui',
+                    'badge' => $activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null,
+                    'badgeTone' => 'amber',
+                    'icon' => 'heroicon-o-clock',
+                    'tone' => 'indigo',
+                    'url' => $overtimeUrl,
+                    'spark' => $sparkOvertime,
+                ],
+            ];
+        }
+
+        if ($isDivisionHeadOnly) {
+            return [
+                $approvalCard,
+                [
+                    'label' => 'Rekap Tiket & Akomodasi',
+                    'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
+                    'sub' => $transportSub,
+                    'badge' => $transportBadge,
+                    'badgeTone' => 'amber',
+                    'icon' => 'heroicon-o-ticket',
+                    'tone' => 'blue',
+                    'url' => $transportUrl,
+                    'spark' => $sparkTransport,
+                ],
+                [
+                    'label' => 'Rekap Perjalanan Dinas',
+                    'value' => 'Rp ' . number_format($totalTravelAmount, 0, ',', '.'),
+                    'sub' => $travelSub,
+                    'badge' => $travelBadge,
+                    'badgeTone' => 'amber',
+                    'icon' => 'heroicon-o-document-chart-bar',
+                    'tone' => 'emerald',
+                    'url' => $travelUrl,
+                    'spark' => $sparkTravel,
+                ],
+                [
+                    'label' => 'Rekap Bulanan Lembur',
+                    'value' => 'Rp ' . number_format($totalOvertimeRecapAmount, 0, ',', '.'),
+                    'sub' => "{$totalOvertimeRecapCount} rekap bulanan",
+                    'badge' => null,
+                    'icon' => 'heroicon-o-calculator',
+                    'tone' => 'indigo',
+                    'url' => $overtimeRecapUrl,
+                    'spark' => $sparkOvertimeRecap,
+                ],
+            ];
+        }
+
         return [
-            Stat::make('Antrian Persetujuan', $totalPending)
-                ->description($approvalDesc)
-                ->descriptionIcon($totalPending > 0 ? 'heroicon-m-clock' : 'heroicon-m-check-circle')
-                ->color($totalPending > 0 ? 'warning' : 'success')
-                ->chart($totalPending > 0 ? [3, 5, 2, 7, 4, $totalPending] : [1, 2, 0, 0, 0])
-                ->url($approvalUrl),
+            $approvalCard,
+            [
+                'label' => 'Perjalanan Dinas (SPPD)',
+                'value' => number_format($approvedSppdCount, 0, ',', '.'),
+                'sub' => $sppdSub,
+                'badge' => $sppdBadge,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-paper-airplane',
+                'tone' => 'blue',
+                'url' => $sppdUrl,
+                'spark' => $sparkSppd,
+            ],
+            [
+                'label' => 'Realisasi Biaya SPPD',
+                'value' => 'Rp ' . number_format($totalSppdCost, 0, ',', '.'),
+                'sub' => $costSub,
+                'badge' => $costBadge,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-banknotes',
+                'tone' => ($uncalculatedSppdCount > 0 && $isHrOrAdmin) ? 'amber' : 'emerald',
+                'url' => $costUrl,
+                'spark' => $sparkCost,
+            ],
+            [
+                'label' => 'Kerja Lembur (SPKL)',
+                'value' => 'Rp ' . number_format(round($totalOvertimePay, 0), 0, ',', '.'),
+                'sub' => $overtimeSub,
+                'badge' => $overtimeBadge,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-clock',
+                'tone' => $cntPendingOvertime > 0 ? 'amber' : 'indigo',
+                'url' => $overtimeUrl,
+                'spark' => $sparkOvertime,
+            ],
+            [
+                'label' => 'Rekap Tiket & Akomodasi',
+                'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
+                'sub' => $transportSub,
+                'badge' => $transportBadge,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-ticket',
+                'tone' => $cntPendingTransport > 0 ? 'amber' : 'blue',
+                'url' => $transportUrl,
+                'spark' => $sparkTransport,
+            ],
+            [
+                'label' => 'Rekap Perjalanan Dinas',
+                'value' => 'Rp ' . number_format($totalTravelAmount, 0, ',', '.'),
+                'sub' => $travelSub,
+                'badge' => $travelBadge,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-document-chart-bar',
+                'tone' => $cntPendingTravel > 0 ? 'amber' : 'emerald',
+                'url' => $travelUrl,
+                'spark' => $sparkTravel,
+            ],
+        ];
+    }
 
-            Stat::make('Perjalanan Dinas (SPPD)', $approvedSppdCount)
-                ->description("Total {$totalSppdCount} SPPD" . ($pendingSppdDocCount > 0 ? " ({$pendingSppdDocCount} proses)" : ''))
-                ->descriptionIcon('heroicon-m-paper-airplane')
-                ->color('info')
-                ->chart([2, 4, 3, 6, 8, $approvedSppdCount])
-                ->url($sppdUrl),
+    /**
+     * Build a data-driven SVG sparkline path respecting the active dashboard period filter.
+     *
+     * @return array{line: string, area: string, points: array<int, float>}
+     */
+    protected function buildSparkline(Builder $query, string $dateColumn, ?string $sumColumn, array $scope): array
+    {
+        $cols = $sumColumn ? [$dateColumn, $sumColumn] : [$dateColumn];
+        $rows = (clone $query)->get($cols);
 
-            Stat::make('Realisasi Biaya SPPD', 'Rp ' . number_format($totalSppdCost, 0, ',', '.'))
-                ->description($uncalculatedSppdCount > 0 && $costUrl
-                    ? "{$uncalculatedSppdCount} SPPD belum dihitung"
-                    : 'Total biaya disetujui')
-                ->descriptionIcon($uncalculatedSppdCount > 0 ? 'heroicon-m-exclamation-circle' : 'heroicon-m-calculator')
-                ->color($uncalculatedSppdCount > 0 && $isHrOrAdmin ? 'warning' : 'primary')
-                ->chart([1, 3, 2, 5, 4, $approvedSppdCount])
-                ->url($costUrl),
+        if ($scope['periodScope'] === 'month') {
+            $daysInMonth = \Carbon\Carbon::create($scope['periodYear'], $scope['periodMonth'], 1)->daysInMonth;
+            $buckets = array_fill(0, 6, 0.0);
+            foreach ($rows as $row) {
+                $raw = $row->{$dateColumn};
+                if (! $raw) {
+                    continue;
+                }
+                $day = \Carbon\Carbon::parse($raw)->day;
+                $idx = min(5, (int) floor(($day - 1) * 6 / max(1, $daysInMonth)));
+                $buckets[$idx] += $sumColumn ? (float) ($row->{$sumColumn} ?? 0) : 1.0;
+            }
 
-            Stat::make('Rekap Tiket & Akomodasi', 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'))
-                ->description("{$totalTransportCount} Dok • {$cntPendingTransport} Pending")
-                ->descriptionIcon('heroicon-m-ticket')
-                ->color($cntPendingTransport > 0 ? 'warning' : 'info')
-                ->chart([1, 2, 3, 2, 4, $totalTransportCount])
-                ->url($transportUrl),
+            return $this->pointsToSvgPaths($buckets);
+        }
 
-            Stat::make('Rekap Perjalanan Dinas', 'Rp ' . number_format($totalTravelAmount, 0, ',', '.'))
-                ->description("{$totalTravelCount} Dok • {$cntPendingTravel} Pending")
-                ->descriptionIcon('heroicon-m-document-chart-bar')
-                ->color($cntPendingTravel > 0 ? 'warning' : 'success')
-                ->chart([1, 2, 4, 3, 5, $totalTravelCount])
-                ->url($travelUrl),
+        if ($scope['periodScope'] === 'year') {
+            $buckets = array_fill(0, 12, 0.0);
+            foreach ($rows as $row) {
+                $raw = $row->{$dateColumn};
+                if (! $raw) {
+                    continue;
+                }
+                $monthIdx = max(0, min(11, \Carbon\Carbon::parse($raw)->month - 1));
+                $buckets[$monthIdx] += $sumColumn ? (float) ($row->{$sumColumn} ?? 0) : 1.0;
+            }
+
+            return $this->pointsToSvgPaths($buckets);
+        }
+
+        // 'all' scope: bucket across 6 chronological monthly slots ending at latest month (or current month)
+        $endMonth = now()->startOfMonth();
+        $maxDate = $rows->pluck($dateColumn)->filter()->max();
+        if ($maxDate) {
+            $parsedMax = \Carbon\Carbon::parse($maxDate)->startOfMonth();
+            if ($parsedMax->greaterThan($endMonth)) {
+                $endMonth = $parsedMax;
+            }
+        }
+
+        $monthKeys = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $monthKeys[$endMonth->copy()->subMonths($i)->format('Y-m')] = 0.0;
+        }
+
+        foreach ($rows as $row) {
+            $raw = $row->{$dateColumn};
+            if (! $raw) {
+                continue;
+            }
+            $key = \Carbon\Carbon::parse($raw)->format('Y-m');
+            if (array_key_exists($key, $monthKeys)) {
+                $monthKeys[$key] += $sumColumn ? (float) ($row->{$sumColumn} ?? 0) : 1.0;
+            }
+        }
+
+        return $this->pointsToSvgPaths(array_values($monthKeys));
+    }
+
+    /**
+     * @param  array<int, int|float>  $values
+     * @return array{line: string, area: string, points: array<int, float>}
+     */
+    protected function buildSparklineFromCounts(array $scope, array $values): array
+    {
+        return $this->pointsToSvgPaths(array_map('floatval', $values));
+    }
+
+    /**
+     * @param  array<int, float>  $points
+     * @return array{line: string, area: string, points: array<int, float>}
+     */
+    protected function pointsToSvgPaths(array $points): array
+    {
+        $count = count($points);
+        if ($count < 2) {
+            return [
+                'line' => 'M0,32 L140,32',
+                'area' => 'M0,32 L140,32 L140,36 L0,36 Z',
+                'points' => $points,
+            ];
+        }
+
+        $max = max($points);
+        if ($max <= 0) {
+            return [
+                'line' => 'M0,32 L140,32',
+                'area' => 'M0,32 L140,32 L140,36 L0,36 Z',
+                'points' => $points,
+            ];
+        }
+
+        $coords = [];
+        $stepX = 140 / ($count - 1);
+        foreach ($points as $i => $val) {
+            $x = round($i * $stepX, 2);
+            $y = round(32 - (($val / $max) * 26), 2);
+            $coords[] = [$x, $y];
+        }
+
+        $line = "M{$coords[0][0]},{$coords[0][1]}";
+        for ($i = 0; $i < $count - 1; $i++) {
+            $midX = round(($coords[$i][0] + $coords[$i + 1][0]) / 2, 2);
+            $line .= " C{$midX},{$coords[$i][1]} {$midX},{$coords[$i + 1][1]} {$coords[$i + 1][0]},{$coords[$i + 1][1]}";
+        }
+
+        $area = $line . " L140,36 L0,36 Z";
+
+        return [
+            'line' => $line,
+            'area' => $area,
+            'points' => $points,
         ];
     }
 }

@@ -446,7 +446,7 @@ class SppdApprovalResource extends Resource
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
                     Tables\Actions\BulkAction::make('bulk_approve')
-                        ->label('Setujui & Tandatangani Terpilih')
+                        ->label('Setujui & Tandatangani')
                         ->icon('heroicon-o-check-badge')
                         ->color('success')
                         ->deselectRecordsAfterCompletion()

@@ -607,5 +607,25 @@
 
     <div class="footer-code">FM-BS-02.00</div>
 
+    @if (! empty($evidenceItems))
+        @foreach ($evidenceItems as $item)
+            <div style="page-break-before: always;">
+                <div style="font-size: 12px; font-weight: bold; text-transform: uppercase; border-bottom: 1.5px solid #000; padding-bottom: 4px; margin-bottom: 12px;">
+                    Lampiran Bukti / Evidence Perjalanan Dinas ({{ $sppd->sppd_number ?? ('SPPD #' . $sppd->id) }})
+                </div>
+
+                <div style="border: 1px solid #999; padding: 10px; page-break-inside: avoid; text-align: center;">
+                    @if ($item['type'] === 'image')
+                        <img src="{{ $item['data_uri'] }}" alt="{{ $item['filename'] }}" style="max-width: 100%; max-height: 860px; width: auto; height: auto; border: 1px solid #ddd;">
+                    @else
+                        <div style="background: #f3f4f6; padding: 14px; font-size: 11px; color: #374151; text-align: left;">
+                            Lampiran berformat <strong>PDF</strong> ({{ $item['size_kb'] }} KB). Dokumen PDF asli tersimpan pada sistem MOTIVA dan dapat diunduh melalui menu <strong>Biaya SPPD</strong>.
+                        </div>
+                    @endif
+                </div>
+            </div>
+        @endforeach
+    @endif
+
 </body>
 </html>

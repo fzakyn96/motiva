@@ -5,6 +5,7 @@ namespace App\Filament\Admin\Resources;
 use App\Filament\Admin\Resources\MemoResource\Pages;
 use App\Filament\Admin\Resources\MemoResource\RelationManagers;
 use App\Models\Memo;
+use App\Models\SppdSetting;
 use Filament\Forms;
 use Filament\Forms\Form;
 use Filament\Infolists;
@@ -33,8 +34,7 @@ class MemoResource extends Resource
             return false;
         }
 
-        // Hanya HR dan Superadmin yang memiliki akses menu Memo (Staff, Supervisor, Manager tidak diizinkan)
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        return SppdSetting::current()->canUserCreateMemo($user);
     }
 
     public static function canViewAny(): bool
@@ -44,8 +44,7 @@ class MemoResource extends Resource
             return false;
         }
 
-        // Staff tidak boleh mendapatkan akses Memo
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        return SppdSetting::current()->canUserCreateMemo($user);
     }
 
     public static function canCreate(): bool
@@ -55,7 +54,7 @@ class MemoResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        return SppdSetting::current()->canUserCreateMemo($user);
     }
 
     public static function canView(\Illuminate\Database\Eloquent\Model $record): bool
@@ -70,12 +69,18 @@ class MemoResource extends Resource
         }
 
         $employee = $user->employee;
-        if ($user->hasRole('HR')) {
+        if (SppdSetting::current()->canUserCreateMemo($user)) {
             if ($employee?->work_area_id) {
                 return static::getEloquentQuery()->whereKey($record->getKey())->exists();
             }
 
-            return true;
+            if ($user->hasRole('HR')) {
+                return true;
+            }
+
+            if ($record instanceof Memo && (int) $record->creator_employee_id === (int) $employee?->id) {
+                return true;
+            }
         }
 
         // Manager tetap bisa membuka halaman ReviewMemo dari antrian Persetujuan Memo
@@ -89,15 +94,24 @@ class MemoResource extends Resource
     public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if (! $user) {
+        if (! $user || ! ($record instanceof Memo)) {
             return false;
         }
 
-        if ($user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
-            return $record->status === 'draft' && static::canView($record);
+        if ($user->hasAnyRole(['Superadmin', 'Admin'])) {
+            return true;
         }
 
-        return false;
+        if ($user->hasRole('HR')) {
+            return static::canView($record);
+        }
+
+        if (! SppdSetting::current()->canUserCreateMemo($user)) {
+            return false;
+        }
+
+        return in_array($record->status, ['draft', 'rejected'], true)
+            && (int) $record->creator_employee_id === (int) $user->employee?->id;
     }
 
     public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
@@ -107,7 +121,14 @@ class MemoResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']) && static::canView($record);
+        if ($user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
+            return static::canView($record);
+        }
+
+        return SppdSetting::current()->canUserCreateMemo($user)
+            && $record instanceof Memo
+            && $record->status === 'draft'
+            && (int) $record->creator_employee_id === (int) $user->employee?->id;
     }
 
     public static function canDeleteAny(): bool

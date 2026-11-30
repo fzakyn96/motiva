@@ -22,7 +22,10 @@ class ReviewMemo extends ViewRecord
     public static function authorizeResourceAccess(): void
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        abort_unless($user && $user->hasAnyRole(['Manager', 'Admin', 'Superadmin', 'HR']), 403);
+        abort_unless(
+            $user && ($user->hasAnyRole(['Manager', 'Admin', 'Superadmin', 'HR']) || \App\Models\SppdSetting::current()->canUserCreateMemo($user)),
+            403
+        );
     }
 
     public function getBreadcrumbs(): array

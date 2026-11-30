@@ -3,25 +3,19 @@
 namespace App\Policies;
 
 use App\Models\Memo;
+use App\Models\SppdSetting;
 use App\Models\User;
 
 class MemoPolicy
 {
-    /**
-     * Determine whether the user can view any models.
-     * Staff tidak boleh mendapatkan akses Memo.
-     */
     public function viewAny(User $user): bool
     {
-        return $user->hasAnyRole(['Admin', 'Superadmin', 'HR']);
+        return SppdSetting::current()->canUserCreateMemo($user);
     }
 
-    /**
-     * Determine whether the user can view the model.
-     */
     public function view(User $user, Memo $memo): bool
     {
-        if ($user->hasAnyRole(['Admin', 'Superadmin', 'HR'])) {
+        if (SppdSetting::current()->canUserCreateMemo($user)) {
             return true;
         }
 
@@ -33,27 +27,19 @@ class MemoPolicy
         return false;
     }
 
-    /**
-     * Determine whether the user can create models.
-     * Staff tidak diizinkan membuat Memo.
-     */
     public function create(User $user): bool
     {
-        return $user->hasAnyRole(['Admin', 'Superadmin', 'HR']);
+        return SppdSetting::current()->canUserCreateMemo($user);
     }
 
-    /**
-     * Determine whether the user can update the model.
-     * Staff tidak diizinkan mengedit Memo.
-     */
     public function update(User $user, Memo $memo): bool
     {
-        if ($user->hasAnyRole(['Admin', 'Superadmin'])) {
+        if ($user->hasAnyRole(['Admin', 'Superadmin', 'HR'])) {
             return true;
         }
 
-        if ($user->hasRole('HR')) {
-            return $memo->status === 'draft';
+        if (SppdSetting::current()->canUserCreateMemo($user)) {
+            return in_array($memo->status, ['draft', 'rejected'], true);
         }
 
         return false;

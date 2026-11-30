@@ -153,13 +153,24 @@ class ExecutiveDashboardTest extends TestCase
         Livewire::test(StaffOverviewWidget::class)
             ->assertSuccessful()
             ->assertDontSee('Memo Penugasan Saya')
-            ->assertSee('Total SPPD Saya')
-            ->assertSee('SPPD Disetujui')
+            ->assertSee('SPPD Saya')
+            ->assertSee('Biaya SPPD Saya')
+            ->assertSee('Kerja Lembur (SPKL)')
             ->assertDontSee('Klaim Reimbursement Saya')
             ->assertSee('Tanda Tangan Digital')
             ->assertSee('Metode: Gambar Langsung');
 
         Livewire::test(StaffRecentTripsWidget::class)
+            ->assertSuccessful();
+
+        // Ensure period filter is available for Staff on Dashboard and works on StaffOverviewWidget
+        Livewire::test(Dashboard::class)
+            ->assertSuccessful()
+            ->assertSee('Periode');
+
+        Livewire::test(StaffOverviewWidget::class, [
+            'filters' => ['period_scope' => 'year', 'period_year' => 2020],
+        ])
             ->assertSuccessful();
     }
 
@@ -365,13 +376,176 @@ class ExecutiveDashboardTest extends TestCase
             ->assertSee('Persetujuan Biaya SPPD')
             ->assertSee('Persetujuan Rekap Tiket')
             ->assertSee('Persetujuan Rekap Dinas')
-            ->assertSee('Pengaturan SPPD')
-            ->assertSee('Pengaturan Fee Rekap');
+            ->assertDontSee('Pengaturan & Panduan')
+            ->assertDontSee('Alur Sistem (Flowchart)')
+            ->assertDontSee(\App\Filament\Admin\Pages\SppdSettingsPage::getUrl())
+            ->assertDontSee(\App\Filament\Admin\Pages\OvertimeSettingsPage::getUrl());
 
         Livewire::test(ExecutiveOverviewWidget::class)->assertSuccessful();
         Livewire::test(ExecutiveCostSummaryWidget::class)->assertSuccessful();
         Livewire::test(ExecutivePipelineChartWidget::class)->assertSuccessful();
         Livewire::test(ExecutivePendingApprovalsWidget::class)->assertSuccessful();
         Livewire::test(ExecutiveRecentTripsWidget::class)->assertSuccessful();
+        Livewire::test(\App\Filament\Admin\Widgets\WorkAreaSummaryWidget::class)->assertSuccessful();
+        Livewire::test(\App\Filament\Admin\Widgets\ExecutiveRecentOvertimesWidget::class)->assertSuccessful();
+    }
+
+    public function test_work_area_summary_widget_supports_division_head_all_areas_and_area_manager_scope(): void
+    {
+        $area2 = \App\Models\WorkArea::create([
+            'department_id' => $this->dept->id,
+            'code' => 'REG1',
+            'name' => 'Regional 1',
+        ]);
+
+        // Division Head sees all areas table
+        $bdhPos = Position::create(['name' => 'Business Division Head', 'code' => 'BDH']);
+        $bdhUser = User::factory()->create(['name' => 'Pak Div Head']);
+        $bdhUser->assignRole('Division Head');
+        Employee::create([
+            'organization_id' => $this->org->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $bdhPos->id,
+            'user_id' => $bdhUser->id,
+            'name' => 'Pak Div Head',
+            'identity_number' => 'BDH-DASH',
+        ]);
+
+        $this->actingAs($bdhUser);
+        Livewire::test(\App\Filament\Admin\Widgets\WorkAreaSummaryWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Semua Area Kerja')
+            ->assertSee('Regional 1');
+
+        // Area Manager sees employee monitoring table for their work area
+        $this->manager->update(['work_area_id' => $area2->id]);
+        $this->actingAs($this->managerUser->fresh());
+        Livewire::test(\App\Filament\Admin\Widgets\WorkAreaSummaryWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Monitoring Perjalanan Dinas & Lembur Pegawai')
+            ->assertSee('Area Regional 1');
+    }
+
+    public function test_manager_dashboard_does_not_show_recap_as_pending_after_manager_approves(): void
+    {
+        $recap = OfficialTravelRecap::create([
+            'department_id' => $this->dept->id,
+            'period_month' => 'November',
+            'period_label' => 'November 2026',
+            'work_name' => 'Rekap Dinas Nov',
+            'total_work_cost' => 1000000,
+            'manfee_percent' => 6,
+            'manfee_amount' => 60000,
+            'grand_total' => 1060000,
+            'creator_id' => $this->staffUser->id,
+        ]);
+
+        $policy = \App\Models\ApprovalPolicy::create([
+            'name' => 'Travel Recap Multi-Step Policy',
+            'model_type' => OfficialTravelRecap::class,
+        ]);
+        $step1 = \App\Models\ApprovalPolicyStep::create([
+            'approval_policy_id' => $policy->id,
+            'step_order' => 1,
+            'resolver_class' => \App\Services\Approval\Resolvers\ManagerAuthorityResolver::class,
+        ]);
+        $step2 = \App\Models\ApprovalPolicyStep::create([
+            'approval_policy_id' => $policy->id,
+            'step_order' => 2,
+            'resolver_class' => \App\Services\Approval\Resolvers\BusinessDivisionHeadAuthorityResolver::class,
+        ]);
+
+        $req = \App\Models\ApprovalRequest::create([
+            'approval_policy_id' => $policy->id,
+            'document_type' => OfficialTravelRecap::class,
+            'document_id' => $recap->id,
+            'requester_employee_id' => $this->staff->id,
+            'status' => 'pending',
+        ]);
+        \App\Models\ApprovalStep::create([
+            'approval_request_id' => $req->id,
+            'approval_policy_step_id' => $step1->id,
+            'status' => 'approved',
+            'approver_employee_id' => $this->manager->id,
+        ]);
+        \App\Models\ApprovalStep::create([
+            'approval_request_id' => $req->id,
+            'approval_policy_step_id' => $step2->id,
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($this->managerUser);
+
+        Livewire::test(DashboardWelcomeBannerWidget::class)
+            ->assertSuccessful()
+            ->assertDontSee('motiva-wb-tile has-pending');
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertDontSee('1 Pending')
+            ->assertDontSee('1 Rekap');
+
+        Livewire::test(ExecutivePendingApprovalsWidget::class)
+            ->assertSuccessful()
+            ->assertDontSee('Rekap Dinas Nov');
+    }
+
+    public function test_executive_overview_sparklines_follow_dashboard_period_filter(): void
+    {
+        $this->actingAs($this->managerUser);
+
+        $componentAll = Livewire::test(ExecutiveOverviewWidget::class, ['filters' => ['period_scope' => 'all']]);
+        $cardsAll = $componentAll->instance()->getCards();
+        $this->assertCount(6, $cardsAll[0]['spark']['points']);
+
+        $componentYear = Livewire::test(ExecutiveOverviewWidget::class, [
+            'filters' => ['period_scope' => 'year', 'period_year' => 2026],
+        ]);
+        $cardsYear = $componentYear->instance()->getCards();
+        $this->assertCount(12, $cardsYear[1]['spark']['points']);
+
+        $componentMonth = Livewire::test(ExecutiveOverviewWidget::class, [
+            'filters' => ['period_scope' => 'month', 'period_month' => 11, 'period_year' => 2026],
+        ]);
+        $cardsMonth = $componentMonth->instance()->getCards();
+        $this->assertCount(6, $cardsMonth[1]['spark']['points']);
+    }
+
+    public function test_executive_cost_summary_chart_shows_sppd_cost_and_recaps_and_respects_period_filter(): void
+    {
+        $this->actingAs($this->managerUser);
+
+        $dashboard = new Dashboard();
+        $widgets = $dashboard->getWidgets();
+        $this->assertContains(ExecutiveCostSummaryWidget::class, $widgets);
+        $this->assertContains(\App\Filament\Admin\Widgets\ExecutiveTravelRecapChartWidget::class, $widgets);
+        $this->assertContains(\App\Filament\Admin\Widgets\ExecutiveTransportRecapChartWidget::class, $widgets);
+        $this->assertNotContains(ExecutivePipelineChartWidget::class, $widgets);
+
+        $cases = [
+            [ExecutiveCostSummaryWidget::class, 'Realisasi Biaya SPPD (Rp)'],
+            [\App\Filament\Admin\Widgets\ExecutiveTravelRecapChartWidget::class, 'Rekap Perjalanan Dinas (Rp)'],
+            [\App\Filament\Admin\Widgets\ExecutiveTransportRecapChartWidget::class, 'Rekap Tiket & Akomodasi (Rp)'],
+        ];
+
+        foreach ($cases as [$widgetClass, $expectedLabel]) {
+            $chartMonth = Livewire::test($widgetClass, [
+                'filters' => ['period_scope' => 'month', 'period_month' => 11, 'period_year' => 2026],
+            ])->assertSuccessful();
+
+            $reflection = new \ReflectionMethod($widgetClass, 'getData');
+            $reflection->setAccessible(true);
+            $dataMonth = $reflection->invoke($chartMonth->instance());
+
+            $this->assertCount(1, $dataMonth['datasets']);
+            $this->assertSame($expectedLabel, $dataMonth['datasets'][0]['label']);
+            $this->assertCount(5, $dataMonth['labels']);
+
+            $chartYear = Livewire::test($widgetClass, [
+                'filters' => ['period_scope' => 'year', 'period_year' => 2026],
+            ])->assertSuccessful();
+            $dataYear = $reflection->invoke($chartYear->instance());
+            $this->assertCount(12, $dataYear['labels']);
+        }
     }
 }

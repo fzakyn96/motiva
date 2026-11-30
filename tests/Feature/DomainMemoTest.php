@@ -279,12 +279,60 @@ class DomainMemoTest extends TestCase
             ->assertSuccessful()
             ->assertTableActionVisible('review', $pendingMemo)
             ->assertTableActionHidden('print', $pendingMemo)
-            ->assertTableActionHidden('edit', $pendingMemo)
+            ->assertTableActionVisible('edit', $pendingMemo)
             ->assertTableActionHidden('view_review', $pendingMemo)
             ->assertTableActionHidden('review', $approvedMemo)
             ->assertTableActionVisible('print', $approvedMemo)
             ->assertTableActionVisible('view_review', $approvedMemo)
-            ->assertTableActionHidden('edit', $approvedMemo);
+            ->assertTableActionVisible('edit', $approvedMemo);
+    }
+
+    public function test_hr_can_edit_memo_regardless_of_status(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+
+        $org = Organization::create(['name' => 'PT Pertamina Gas', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'MESI', 'code' => 'MESI']);
+        $pos = Position::create(['name' => 'Staff MESI', 'code' => 'STF', 'level' => 4]);
+
+        $creatorUser = \App\Models\User::factory()->create(['name' => 'Creator User']);
+        $creatorEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'user_id' => $creatorUser->id,
+            'name' => 'Creator User',
+            'identity_number' => 'CRT-001',
+        ]);
+
+        $hrUser = \App\Models\User::factory()->create(['name' => 'HR User']);
+        $hrUser->assignRole('HR');
+
+        $pendingMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $creatorEmp->id,
+            'to_recipient' => 'Manager MESI',
+            'agenda' => 'Memo Pending HR Edit',
+            'content' => 'Konten',
+            'status' => 'pending',
+        ]);
+
+        $approvedMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $creatorEmp->id,
+            'to_recipient' => 'Manager MESI',
+            'agenda' => 'Memo Approved HR Edit',
+            'content' => 'Konten',
+            'status' => 'approved',
+        ]);
+
+        $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($pendingMemo));
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($approvedMemo));
+        $this->assertTrue($hrUser->can('update', $pendingMemo));
+        $this->assertTrue($hrUser->can('update', $approvedMemo));
     }
 
     public function test_approved_memo_can_be_printed_as_pdf_with_logo()
@@ -526,6 +574,7 @@ class DomainMemoTest extends TestCase
         $expectedReimbNumber = $reimbursement->reimbursement_number;
 
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         // 1. Jika HR menghapus tanpa mengisi alasan pada modal, validasi form gagal dan memo tetap ada
@@ -871,6 +920,7 @@ class DomainMemoTest extends TestCase
 
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\CreateMemo::class)
             ->assertSuccessful()
@@ -1161,6 +1211,7 @@ class DomainMemoTest extends TestCase
 
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         // 1. HR mengisi biaya SPPD secara Bulk berdasarkan No. Memo untuk Pegawai 1 & Pegawai 2 (mengecualikan Pegawai 3 yang berbeda)
         $bulkEvidence = \Illuminate\Http\UploadedFile::fake()->create('evidence-bulk-memo.pdf', 100, 'application/pdf');
@@ -1210,5 +1261,71 @@ class DomainMemoTest extends TestCase
         $this->assertGreaterThan((float) $sppd1->fresh()->cost->total_cost, (float) $sppd3->fresh()->cost->total_cost);
         $this->assertSame('Biaya khusus Pegawai Tiga', $sppd3->fresh()->cost->notes);
         $this->assertSame('Biaya & evidence sama berdasarkan No. Memo', $sppd1->fresh()->cost->notes);
+    }
+
+    public function test_lifecycle_logs_record_created_submitted_approved_and_updated_events(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+
+        $org = Organization::create(['name' => 'PT Test', 'code' => 'TST']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'MESI', 'code' => 'MESI']);
+        $pos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+
+        $hrUser = \App\Models\User::factory()->create(['name' => 'HR Logger']);
+        $hrUser->assignRole('HR');
+        $emp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'user_id' => $hrUser->id,
+            'name' => 'HR Logger',
+            'identity_number' => 'LOG-001',
+        ]);
+
+        $this->actingAs($hrUser);
+
+        $memo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $emp->id,
+            'to_recipient' => 'Manager MESI',
+            'agenda' => 'Uji Log Lengkap',
+            'content' => 'Konten',
+            'status' => 'draft',
+        ]);
+        $memo->update(['status' => 'pending']);
+        $memo->update(['status' => 'approved', 'nomor_memo' => '001/LOG/2026']);
+
+        $this->assertDatabaseHas('memo_logs', ['memo_id' => $memo->id, 'action' => 'created']);
+        $this->assertDatabaseHas('memo_logs', ['memo_id' => $memo->id, 'action' => 'submitted']);
+        $this->assertDatabaseHas('memo_logs', ['memo_id' => $memo->id, 'action' => 'approved']);
+
+        $trip = BusinessTrip::create([
+            'memo_id' => $memo->id,
+            'activity_name' => 'Uji Log Lengkap',
+            'destination' => 'Jakarta',
+            'start_date' => '2026-11-10',
+            'end_date' => '2026-11-11',
+        ]);
+        $sppd = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $emp->id,
+            'status' => 'draft',
+        ]);
+        $sppd->update(['status' => 'approved', 'sppd_number' => '001/SPPD-LOG/2026']);
+
+        $this->assertDatabaseHas('sppd_logs', ['sppd_id' => $sppd->id, 'action' => 'created']);
+        $this->assertDatabaseHas('sppd_logs', ['sppd_id' => $sppd->id, 'action' => 'approved']);
+
+        $cost = \App\Models\SppdCost::create([
+            'sppd_id' => $sppd->id,
+            'creator_id' => $hrUser->id,
+            'official_days' => 2,
+            'total_cost' => 500000,
+            'status' => 'pending',
+        ]);
+        $cost->update(['status' => 'approved']);
+
+        $this->assertDatabaseHas('sppd_cost_logs', ['sppd_cost_id' => $cost->id, 'action' => 'created']);
+        $this->assertDatabaseHas('sppd_cost_logs', ['sppd_cost_id' => $cost->id, 'action' => 'approved']);
     }
 }

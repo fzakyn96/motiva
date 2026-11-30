@@ -563,13 +563,57 @@ class SppdCostResource extends Resource
                         ->label('Catatan Tambahan')
                         ->placeholder('Tambahkan catatan atau keterangan khusus perhitungan ini...')
                         ->rows(3),
+                    Forms\Components\Radio::make('evidence_upload_mode')
+                        ->label('Metode Upload Evidence Biaya SPPD')
+                        ->options([
+                            'combined' => 'Upload Masal / Gabungan (1 file gabungan atau banyak file sekaligus)',
+                            'per_category' => 'Upload Tiap Kategori Evidence yang Ada (Transport, Harian/Hotel, Lain-Lain)',
+                        ])
+                        ->default('combined')
+                        ->dehydrated(false)
+                        ->live()
+                        ->helperText('Pilih "Upload Masal / Gabungan" jika ingin mengunggah seluruh bukti sekaligus, atau pilih "Upload Tiap Kategori" untuk mengunggah bukti terpisah sesuai komponen biaya yang terisi.')
+                        ->columnSpanFull(),
                     static::evidenceUpload(
                         'general_evidence',
-                        'Bukti / Evidence Biaya SPPD (Foto atau PDF)',
+                        'Bukti / Evidence Gabungan Biaya SPPD (Foto atau PDF)',
                         'sppd-cost-evidences/general',
                         'total_cost',
                         'Bukti / evidence Biaya SPPD (foto/PDF) wajib diunggah jika total biaya lebih dari Rp 0.'
-                    )->columnSpanFull(),
+                    )
+                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'combined')
+                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'combined' && (float) ($get('total_cost') ?? 0) > 0)
+                        ->columnSpanFull(),
+                    static::evidenceUpload(
+                        'transport_evidence',
+                        'Bukti / Evidence Biaya Transport (Foto atau PDF)',
+                        'sppd-cost-evidences/transport',
+                        'subtotal_transport',
+                        'Bukti / evidence Biaya Transport wajib diunggah karena nominal transport lebih dari Rp 0.'
+                    )
+                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_transport') ?? 0) > 0)
+                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_transport') ?? 0) > 0)
+                        ->columnSpanFull(),
+                    static::evidenceUpload(
+                        'per_diem_evidence',
+                        'Bukti / Evidence Biaya Harian / Hotel / Makan (Foto atau PDF)',
+                        'sppd-cost-evidences/per-diem',
+                        'subtotal_per_diem',
+                        'Bukti / evidence Biaya Harian / Hotel wajib diunggah karena nominal biaya harian lebih dari Rp 0.'
+                    )
+                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_per_diem') ?? 0) > 0)
+                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_per_diem') ?? 0) > 0)
+                        ->columnSpanFull(),
+                    static::evidenceUpload(
+                        'other_evidence',
+                        'Bukti / Evidence Biaya Lain-Lain (Foto atau PDF)',
+                        'sppd-cost-evidences/other',
+                        'subtotal_other',
+                        'Bukti / evidence Biaya Lain-Lain wajib diunggah karena nominal biaya lain-lain lebih dari Rp 0.'
+                    )
+                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_other') ?? 0) > 0)
+                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_other') ?? 0) > 0)
+                        ->columnSpanFull(),
                 ])
                 ->columns(['default' => 1, 'md' => 2]),
         ];
@@ -585,13 +629,22 @@ class SppdCostResource extends Resource
         return Forms\Components\FileUpload::make($field)
             ->label($label)
             ->multiple()
+            ->reorderable()
+            ->appendFiles()
             ->disk('public')
-            ->directory($directory)
+            ->directory(function () use ($directory): string {
+                $parts = explode('/', $directory, 2);
+                $ym = now()->format('Y/m');
+
+                return count($parts) === 2
+                    ? "{$parts[0]}/{$ym}/{$parts[1]}"
+                    : "{$directory}/{$ym}";
+            })
             ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
             ->maxSize(5120)
             ->openable()
             ->downloadable()
-            ->helperText('Unggah foto (JPG/PNG) atau file PDF maksimal 5 MB per file. Wajib diisi apabila nominal komponen > Rp 0.')
+            ->helperText('Bisa langsung pilih banyak file sekaligus (JPG/JPEG/PNG/PDF, maks. 5 MB per file) tanpa harus digabung terlebih dahulu. Wajib diisi apabila nominal > Rp 0.')
             ->required(fn (Forms\Get $get): bool => (float) ($get($amountField) ?? 0) > 0)
             ->validationMessages([
                 'required' => $requiredMessage,

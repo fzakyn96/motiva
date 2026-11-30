@@ -106,7 +106,7 @@ class MasterDataUsernameImportExportTest extends TestCase
             ->assertActionExists('export')
             ->assertActionExists('import')
             ->mountAction('import')
-            ->assertSee('Download Template Import Pegawai (.xls)');
+            ->assertSee('Download Template Import Pegawai (.xlsx)');
 
         Livewire::test(ManageUsers::class)->assertSuccessful();
         Livewire::test(\App\Filament\Admin\Resources\RoleResource\Pages\ManageRoles::class)->assertSuccessful();
@@ -158,6 +158,73 @@ class MasterDataUsernameImportExportTest extends TestCase
         $this->assertDatabaseHas('employees', [
             'identity_number' => 'PKJ-902',
             'name' => 'Andi Wijaya',
+        ]);
+
+        // Test dynamic multi-sheet .xlsx template (ZIP/OOXML) & DataValidation dropdowns + round-trip .xlsx import
+        $area = \App\Models\WorkArea::create(['department_id' => \App\Models\Department::first()->id, 'code' => 'JKT', 'name' => 'Jakarta']);
+        $tplResponse = $service->streamEmployeeImportTemplateXls();
+        ob_start();
+        $tplResponse->sendContent();
+        $tplContent = ob_get_clean();
+        $this->assertTrue(str_starts_with((string) $tplContent, "PK\x03\x04"), 'Template must be native .xlsx ZIP archive');
+
+        $tmpXlsx = tempnam(sys_get_temp_dir(), 'test_tpl_');
+        file_put_contents($tmpXlsx, (string) $tplContent);
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($tmpXlsx) === true);
+        $sheet1Xml = (string) $zip->getFromName('xl/worksheets/sheet1.xml');
+        $sheet2Xml = (string) $zip->getFromName('xl/worksheets/sheet2.xml');
+        $zip->close();
+        @unlink($tmpXlsx);
+
+        $this->assertStringContainsString('<dataValidations', $sheet1Xml);
+        $this->assertStringContainsString('Referensi!$E$2:$E$', $sheet1Xml);
+        $this->assertStringContainsString('JKT — Jakarta', $sheet2Xml);
+
+        // Round-trip import of the generated .xlsx template directly
+        Storage::disk('local')->put('imports/template-roundtrip.xlsx', (string) $tplContent);
+        $xlsxStats = $service->importEmployees('imports/template-roundtrip.xlsx');
+        $this->assertSame(['created' => 1, 'updated' => 0, 'skipped' => 0], $xlsxStats);
+        $this->assertDatabaseHas('users', ['username' => 'contoh.pegawai']);
+
+        Storage::disk('local')->put(
+            'imports/employees-auto-user.csv',
+            "nip,nama_pegawai,username,email,role,perusahaan,unit_kerja,area_kerja,jabatan,atasan_langsung,upah_dasar,tunjangan_posisi,pola_lembur\nPKJ-903,Dewi Lestari,dewi.lestari,,Supervisor,PKJ — PT Permata Karya Jasa,IT — Teknologi Informasi,JKT — Jakarta,MGR-IT — Manajer IT,-,5000000,1000000,shift\n"
+        );
+        $autoStats = $service->importEmployees('imports/employees-auto-user.csv');
+        $this->assertSame(['created' => 1, 'updated' => 0, 'skipped' => 0], $autoStats);
+
+        $dewiUser = User::where('username', 'dewi.lestari')->firstOrFail();
+        $this->assertTrue($dewiUser->hasRole('Supervisor'));
+        $this->assertDatabaseHas('employees', [
+            'identity_number' => 'PKJ-903',
+            'user_id' => $dewiUser->id,
+            'work_area_id' => $area->id,
+            'overtime_work_mode' => 'shift',
+        ]);
+
+        Livewire::test(ManageEmployees::class)
+            ->callAction('create', data: [
+                'identity_number' => 'PKJ-904',
+                'name' => 'Raka Pratama',
+                'organization_id' => Organization::first()->id,
+                'department_id' => \App\Models\Department::first()->id,
+                'work_area_id' => $area->id,
+                'position_id' => \App\Models\Position::first()->id,
+                'account_mode' => 'auto',
+                'account_username' => 'raka.pratama',
+                'account_role' => 'Staff',
+                'base_salary' => 4500000,
+                'position_allowance' => 500000,
+                'overtime_work_mode' => 'non_shift',
+            ])
+            ->assertHasNoActionErrors();
+
+        $rakaUser = User::where('username', 'raka.pratama')->firstOrFail();
+        $this->assertTrue($rakaUser->hasRole('Staff'));
+        $this->assertDatabaseHas('employees', [
+            'identity_number' => 'PKJ-904',
+            'user_id' => $rakaUser->id,
         ]);
     }
 }

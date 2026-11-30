@@ -70,6 +70,7 @@ class DomainSppdCostTest extends TestCase
 
         $this->actingAs($hrUser);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         // SPPD yang disetujui manajer langsung tampil di list perhitungan biaya SPPD
         Livewire::test(ListSppdCosts::class)
@@ -123,6 +124,7 @@ class DomainSppdCostTest extends TestCase
         ]);
 
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         \Illuminate\Support\Facades\Storage::fake('public');
 
@@ -236,6 +238,7 @@ class DomainSppdCostTest extends TestCase
 
         $this->actingAs($hrUser);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         Livewire::test(ListSppdCosts::class)
             ->assertSuccessful()
@@ -328,6 +331,7 @@ class DomainSppdCostTest extends TestCase
         ]);
 
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         \Illuminate\Support\Facades\Storage::fake('public');
 
         // 1. HR calculates & saves SPPD 1 & SPPD 2 costs -> automatically submitted as pending
@@ -381,6 +385,7 @@ class DomainSppdCostTest extends TestCase
 
         // 3. HR clicks "Buat / Sinkronkan Rekap Bulan Ini" -> gathers both Manager-approved SPPD costs
         $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Livewire::test(\App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages\ListOfficialTravelRecaps::class)
             ->callAction('sync_monthly_recap', data: ['month' => 11, 'year' => 2026])
             ->assertHasNoActionErrors();
@@ -392,12 +397,13 @@ class DomainSppdCostTest extends TestCase
         $this->assertCount(2, $recap->items);
         $this->assertEquals((float) $cost1->total_cost + (float) $cost2->total_cost, (float) $recap->total_work_cost);
 
-        // Verify EditOfficialTravelRecap hides Nama Pekerjaan, Bulan Periode (Kolom Tabel), Judul Periode, and shows Unit Kerja + Management Fee
+        // Verify EditOfficialTravelRecap hides Nama Pekerjaan, Bulan Periode (Kolom Tabel), Judul Periode, Tambah Baris SPPD, and shows Unit Kerja + Management Fee
         Livewire::test(\App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages\EditOfficialTravelRecap::class, ['record' => $recap->id])
             ->assertSuccessful()
             ->assertDontSee('Nama Pekerjaan')
             ->assertDontSee('Bulan Periode (Kolom Tabel)')
             ->assertDontSee('Judul Periode')
+            ->assertDontSee('Tambah Baris SPPD')
             ->assertSee('Unit Kerja')
             ->assertSee('Persentase Management Fee (%)');
 
@@ -443,5 +449,84 @@ class DomainSppdCostTest extends TestCase
         $this->assertSame('Pekerjaan ' . $dept->name, $oldRecap->work_name);
         $this->assertCount(1, $oldRecap->items);
         $this->assertEquals(360000, (float) $oldRecap->total_work_cost);
+    }
+
+    public function test_sppd_cost_supports_per_category_multiple_evidence_upload(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $org = Organization::create(['name' => 'PT Test', 'code' => 'TST']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Ops', 'code' => 'OPS']);
+        $pos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+
+        $hrUser = User::factory()->create();
+        $hrUser->assignRole('HR');
+        $emp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'name' => 'Peserta Per Category',
+            'identity_number' => 'EV-001',
+        ]);
+
+        $memo = \App\Models\Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $emp->id,
+            'to_recipient' => 'Manager Ops',
+            'agenda' => 'Perjalanan Dinas Bandung',
+            'content' => 'Konten',
+            'status' => 'approved',
+        ]);
+        $trip = BusinessTrip::create([
+            'memo_id' => $memo->id,
+            'activity_name' => 'Perjalanan Dinas Bandung',
+            'destination' => 'Bandung',
+            'start_date' => '2026-11-10',
+            'end_date' => '2026-11-11',
+        ]);
+
+        $sppd = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $emp->id,
+            'sppd_number' => '0099/SPPD/OPS/2026',
+            'status' => 'approved',
+            'origin_location' => 'Jakarta',
+            'destination_location' => 'Bandung',
+            'departure_date' => '2026-11-10',
+            'return_date' => '2026-11-11',
+            'total_days' => 2,
+        ]);
+
+        $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\CalculateSppdCost::class, ['record' => $sppd->id])
+            ->assertSuccessful()
+            ->fillForm([
+                'evidence_upload_mode' => 'per_category',
+                'transport_ticket_qty' => 1,
+                'transport_ticket_rate' => 500000,
+                'meal_qty' => 2,
+                'meal_rate' => 150000,
+                'other_toll_fuel_parking' => 100000,
+                'transport_evidence' => [
+                    \Illuminate\Http\UploadedFile::fake()->create('tiket1.pdf', 50, 'application/pdf'),
+                    \Illuminate\Http\UploadedFile::fake()->image('tiket2.jpg'),
+                ],
+                'per_diem_evidence' => [
+                    \Illuminate\Http\UploadedFile::fake()->image('hotel.jpg'),
+                ],
+                'other_evidence' => [
+                    \Illuminate\Http\UploadedFile::fake()->image('tol.jpg'),
+                ],
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $cost = $sppd->fresh()->cost;
+        $this->assertNotNull($cost);
+        $this->assertCount(2, $cost->transport_evidence);
+        $this->assertCount(1, $cost->per_diem_evidence);
+        $this->assertCount(1, $cost->other_evidence);
     }
 }

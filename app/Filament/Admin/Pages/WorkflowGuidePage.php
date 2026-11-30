@@ -121,7 +121,7 @@ class WorkflowGuidePage extends Page
                 'overtime_approvals' => OvertimeApprovalResource::canViewAny() ? OvertimeApprovalResource::getUrl('index') : null,
                 'overtime_recaps' => OvertimeRecapResource::canViewAny() ? OvertimeRecapResource::getUrl('index') : null,
                 'overtime_settings' => OvertimeSettingsPage::canAccess() ? OvertimeSettingsPage::getUrl() : null,
-                'national_holidays' => NationalHolidayResource::canViewAny() ? NationalHolidayResource::getUrl('index') : null,
+                'national_holidays' => OvertimeSettingsPage::canAccess() ? OvertimeSettingsPage::getUrl() : null,
             ],
         ];
     }

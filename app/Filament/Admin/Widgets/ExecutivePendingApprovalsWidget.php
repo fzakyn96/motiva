@@ -46,7 +46,11 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
             ->latest('id');
 
         if ($isDivisionHeadOnly) {
-            $query->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class]);
+            $recapIds = \App\Filament\Admin\Support\RecapTableSupport::actionablePendingIds(
+                ApprovalRequest::query()->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class]),
+                $user
+            );
+            $query->whereIn('id', ! empty($recapIds) ? $recapIds : [0]);
         } elseif (! $isAllAccess && $employee) {
             $isSupervisorOnly = $user?->hasRole('Supervisor') && ! $user->hasAnyRole(['Manager', 'Division Head', 'Superadmin', 'Admin', 'HR']);
 
@@ -110,26 +114,15 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                                 });
                             });
                     })
-                    // 4. Rekap Tiket & Akomodasi
-                    ->orWhere(function (Builder $sub) use ($user, $employee) {
-                        $sub->where('document_type', TransportAccommodationRecap::class);
-                        if (! $user?->hasRole('Manager') && $employee->work_area_id) {
-                            $sub->where(function (Builder $wq) use ($employee) {
-                                $wq->whereHas('requester', fn (Builder $rq) => $rq->where('work_area_id', $employee->work_area_id))
-                                    ->orWhereHasMorph('document', [TransportAccommodationRecap::class], fn (Builder $dq) => $dq->whereHas('businessTrip.sppds.employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id)));
-                            });
-                        }
-                    })
-                    // 5. Rekap Perjalanan Dinas
-                    ->orWhere(function (Builder $sub) use ($user, $employee) {
-                        $sub->where('document_type', OfficialTravelRecap::class);
-                        if (! $user?->hasRole('Manager') && $employee->work_area_id) {
-                            $sub->where(function (Builder $wq) use ($employee) {
-                                $wq->whereHas('requester', fn (Builder $rq) => $rq->where('work_area_id', $employee->work_area_id))
-                                    ->orWhereHasMorph('document', [OfficialTravelRecap::class], fn (Builder $dq) => $dq->whereHas('businessTrip.sppds.employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id)));
-                            });
-                        }
-                    });
+                    // 4 & 5. Rekap Tiket & Akomodasi serta Rekap Perjalanan Dinas (hanya yang berwenang di step saat ini)
+                    ->orWhereIn('id', (function () use ($user): array {
+                        $recapIds = \App\Filament\Admin\Support\RecapTableSupport::actionablePendingIds(
+                            ApprovalRequest::query()->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class]),
+                            $user
+                        );
+
+                        return ! empty($recapIds) ? $recapIds : [0];
+                    })());
                 });
             }
         }
@@ -278,19 +271,22 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                     ->color('warning')
                     ->url(function (ApprovalRequest $record) {
                         $doc = $record->document;
-                        if ($doc instanceof Memo) {
+                        if ($doc instanceof Memo && MemoResource::canView($doc)) {
                             return MemoResource::getUrl('review', ['record' => $doc->id, 'from' => 'approvals']);
                         }
-                        if ($doc instanceof Sppd) {
+                        if ($doc instanceof Sppd && SppdResource::canView($doc)) {
                             return SppdResource::getUrl('review', ['record' => $doc->id, 'from' => 'approvals']);
                         }
-                        if ($doc instanceof SppdCost) {
+                        if ($doc instanceof SppdCost && SppdCostApprovalResource::canViewAny()) {
                             return SppdCostApprovalResource::getUrl('index');
                         }
-                        if ($doc instanceof TransportAccommodationRecap) {
+                        if ($doc instanceof \App\Models\OvertimeOrder && \App\Filament\Admin\Resources\OvertimeOrderResource::canView($doc)) {
+                            return \App\Filament\Admin\Resources\OvertimeOrderResource::getUrl('view', ['record' => $doc->id, 'from' => 'approvals']);
+                        }
+                        if ($doc instanceof TransportAccommodationRecap && TransportAccommodationRecapResource::canView($doc)) {
                             return TransportAccommodationRecapResource::getUrl('view', ['record' => $doc->id]);
                         }
-                        if ($doc instanceof OfficialTravelRecap) {
+                        if ($doc instanceof OfficialTravelRecap && OfficialTravelRecapResource::canView($doc)) {
                             return OfficialTravelRecapResource::getUrl('view', ['record' => $doc->id]);
                         }
                         return '#';

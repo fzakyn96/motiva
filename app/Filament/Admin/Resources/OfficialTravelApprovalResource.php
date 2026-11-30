@@ -53,7 +53,7 @@ class OfficialTravelApprovalResource extends Resource
 
     public static function getNavigationBadge(): ?string
     {
-        $count = static::getEloquentQuery()->where('status', 'pending')->count();
+        $count = RecapTableSupport::countActionablePending(static::getEloquentQuery());
 
         return $count > 0 ? (string) $count : null;
     }

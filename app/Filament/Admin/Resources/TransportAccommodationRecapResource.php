@@ -315,7 +315,7 @@ class TransportAccommodationRecapResource extends Resource
                                     ->label('Invoice / Bukti Tiket atau Akomodasi (Foto atau PDF)')
                                     ->multiple()
                                     ->disk('public')
-                                    ->directory('recap-evidences/transport')
+                                    ->directory(fn (): string => 'recap-evidences/' . now()->format('Y/m') . '/transport')
                                     ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
                                     ->openable()
                                     ->downloadable()

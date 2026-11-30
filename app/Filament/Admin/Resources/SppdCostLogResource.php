@@ -21,7 +21,7 @@ class SppdCostLogResource extends Resource
     protected static ?int $navigationSort = 3;
     protected static ?string $navigationLabel = 'Log Biaya SPPD';
     protected static ?string $modelLabel = 'Log Biaya SPPD';
-    protected static ?string $pluralModelLabel = 'Log Audit Penghapusan Biaya SPPD';
+    protected static ?string $pluralModelLabel = 'Log Aktivitas & Audit Biaya SPPD';
 
     public static function getNavigationBadge(): ?string
     {
@@ -37,12 +37,12 @@ class SppdCostLogResource extends Resource
 
     public static function getNavigationBadgeColor(): string | array | null
     {
-        return 'danger';
+        return 'info';
     }
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return 'Riwayat audit penghapusan rincian Biaya SPPD';
+        return 'Riwayat aktivitas & audit seluruh rincian Biaya SPPD';
     }
 
     public static function shouldRegisterNavigation(): bool
@@ -193,6 +193,13 @@ class SppdCostLogResource extends Resource
                         ->searchable()
                         ->weight(FontWeight::SemiBold),
 
+                    Tables\Columns\TextColumn::make('action')
+                        ->label('Aktivitas')
+                        ->badge()
+                        ->grow(false)
+                        ->formatStateUsing(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::formatActionLabel($state))
+                        ->color(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::actionBadgeColor($state)),
+
                     Tables\Columns\TextColumn::make('total_cost')
                         ->label('Total Biaya SPPD')
                         ->formatStateUsing(fn ($state): string => $state !== null ? 'Rp ' . number_format((float) $state, 0, ',', '.') : '-')
@@ -213,35 +220,38 @@ class SppdCostLogResource extends Resource
                                 ->placeholder('-'),
 
                             Tables\Columns\TextColumn::make('deleted_by_name')
-                                ->description('Dihapus Oleh', position: 'above')
+                                ->description('Dilakukan Oleh', position: 'above')
                                 ->searchable(),
 
                             Tables\Columns\TextColumn::make('created_at')
-                                ->description('Waktu Dihapus', position: 'above')
+                                ->description('Waktu Aktivitas', position: 'above')
                                 ->dateTime('d/m/Y H:i')
                                 ->sortable()
                                 ->icon('heroicon-m-clock')
                                 ->color('gray'),
 
                             Tables\Columns\TextColumn::make('deletion_reason')
-                                ->description('Alasan Penghapusan', position: 'above')
+                                ->description('Keterangan / Alasan', position: 'above')
                                 ->searchable()
-                                ->wrap()
-                                ->color('danger'),
+                                ->wrap(),
                         ]),
                 ])->collapsible(),
             ])
-            ->filters([])
+            ->filters([
+                Tables\Filters\SelectFilter::make('action')
+                    ->label('Aktivitas')
+                    ->options(\App\Services\Audit\DocumentAuditLogger::actionFilterOptions()),
+            ])
             ->actions([
                 Tables\Actions\ViewAction::make()
                     ->label('Detail Audit')
                     ->icon('heroicon-o-eye')
                     ->color('primary')
-                    ->modalHeading('Detail Audit Trail Penghapusan Biaya SPPD'),
+                    ->modalHeading('Detail Aktivitas & Audit Trail Biaya SPPD'),
             ])
             ->bulkActions([])
-            ->emptyStateHeading('Belum Ada Riwayat Penghapusan Biaya SPPD')
-            ->emptyStateDescription('Setiap penghapusan rincian Biaya SPPD akibat penghapusan Memo akan tercatat secara otomatis di halaman Log Biaya SPPD ini.')
+            ->emptyStateHeading('Belum Ada Riwayat Aktivitas Biaya SPPD')
+            ->emptyStateDescription('Setiap pembuatan, perubahan, pengajuan, persetujuan, penolakan, maupun penghapusan Biaya SPPD akan tercatat secara otomatis di sini.')
             ->emptyStateIcon('heroicon-o-shield-check');
     }
 

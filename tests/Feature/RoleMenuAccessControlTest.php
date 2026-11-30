@@ -61,10 +61,11 @@ class RoleMenuAccessControlTest extends TestCase
 
     public function test_manager_and_supervisor_cannot_access_generic_memo_and_sppd_menus_but_can_access_approvals(): void
     {
-        // 1. Manager check
+        // 1. Manager check (cannot create/access Dokumen -> Memo; only Persetujuan Memo & Log Memo)
         $this->actingAs($this->managerUser);
-        $this->assertFalse(MemoResource::shouldRegisterNavigation(), 'Manager should not see Memo menu');
-        $this->assertFalse(MemoResource::canViewAny(), 'Manager should not view generic memo list');
+        $this->assertFalse(MemoResource::shouldRegisterNavigation(), 'Manager must NOT see Dokumen -> Memo menu');
+        $this->assertFalse(MemoResource::canViewAny(), 'Manager must NOT access Dokumen -> Memo list');
+        $this->assertFalse(MemoResource::canCreate(), 'Manager must NOT create Memo');
         $this->assertTrue(MemoLogResource::shouldRegisterNavigation(), 'Manager MUST see Log Memo menu');
         $this->assertTrue(MemoLogResource::canViewAny(), 'Manager MUST access Log Memo');
         $this->assertFalse(SppdResource::shouldRegisterNavigation(), 'Manager should not see SPPD menu');
@@ -76,10 +77,11 @@ class RoleMenuAccessControlTest extends TestCase
         $this->assertFalse(SppdCostResource::canViewAny(), 'Manager must NOT access Keuangan -> Biaya SPPD');
         $this->assertFalse(SppdRateStandardResource::canViewAny(), 'Manager must NOT access Keuangan -> Standar Tarif');
 
-        // 2. Supervisor check
+        // 2. Supervisor check (cannot create/access Dokumen -> Memo; focuses on Persetujuan SPPD)
         $this->actingAs($this->supervisorUser);
-        $this->assertFalse(MemoResource::shouldRegisterNavigation(), 'Supervisor should not see Memo menu');
-        $this->assertFalse(MemoResource::canViewAny(), 'Supervisor should not view generic memo list');
+        $this->assertFalse(MemoResource::shouldRegisterNavigation(), 'Supervisor must NOT see Dokumen -> Memo menu');
+        $this->assertFalse(MemoResource::canViewAny(), 'Supervisor must NOT access Dokumen -> Memo list');
+        $this->assertFalse(MemoResource::canCreate(), 'Supervisor must NOT create Memo');
         $this->assertFalse(MemoLogResource::shouldRegisterNavigation(), 'Supervisor should NOT see Log Memo');
         $this->assertFalse(MemoLogResource::canViewAny(), 'Supervisor should NOT access Log Memo');
         $this->assertFalse(SppdResource::shouldRegisterNavigation(), 'Supervisor should not see SPPD menu');

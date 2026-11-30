@@ -21,7 +21,7 @@ class SppdLogResource extends Resource
     protected static ?int $navigationSort = 2;
     protected static ?string $navigationLabel = 'Log SPPD';
     protected static ?string $modelLabel = 'Log SPPD';
-    protected static ?string $pluralModelLabel = 'Log Audit Penghapusan SPPD';
+    protected static ?string $pluralModelLabel = 'Log Aktivitas & Audit SPPD';
 
     public static function getNavigationBadge(): ?string
     {
@@ -37,12 +37,12 @@ class SppdLogResource extends Resource
 
     public static function getNavigationBadgeColor(): string | array | null
     {
-        return 'danger';
+        return 'info';
     }
 
     public static function getNavigationBadgeTooltip(): ?string
     {
-        return 'Riwayat audit penghapusan dokumen SPPD';
+        return 'Riwayat aktivitas & audit seluruh dokumen SPPD';
     }
 
     public static function shouldRegisterNavigation(): bool
@@ -218,6 +218,13 @@ class SppdLogResource extends Resource
                         ->searchable()
                         ->weight(FontWeight::SemiBold),
 
+                    Tables\Columns\TextColumn::make('action')
+                        ->label('Aktivitas')
+                        ->badge()
+                        ->grow(false)
+                        ->formatStateUsing(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::formatActionLabel($state))
+                        ->color(fn (?string $state): string => \App\Services\Audit\DocumentAuditLogger::actionBadgeColor($state)),
+
                     Tables\Columns\TextColumn::make('sppd_status')
                         ->label('Status SPPD')
                         ->badge()
@@ -254,35 +261,38 @@ class SppdLogResource extends Resource
                                 ->placeholder('-'),
 
                             Tables\Columns\TextColumn::make('deleted_by_name')
-                                ->description('Dihapus Oleh', position: 'above')
+                                ->description('Dilakukan Oleh', position: 'above')
                                 ->searchable(),
 
                             Tables\Columns\TextColumn::make('created_at')
-                                ->description('Waktu Dihapus', position: 'above')
+                                ->description('Waktu Aktivitas', position: 'above')
                                 ->dateTime('d/m/Y H:i')
                                 ->sortable()
                                 ->icon('heroicon-m-clock')
                                 ->color('gray'),
 
                             Tables\Columns\TextColumn::make('deletion_reason')
-                                ->description('Alasan Penghapusan', position: 'above')
+                                ->description('Keterangan / Alasan', position: 'above')
                                 ->searchable()
-                                ->wrap()
-                                ->color('danger'),
+                                ->wrap(),
                         ]),
                 ])->collapsible(),
             ])
-            ->filters([])
+            ->filters([
+                Tables\Filters\SelectFilter::make('action')
+                    ->label('Aktivitas')
+                    ->options(\App\Services\Audit\DocumentAuditLogger::actionFilterOptions()),
+            ])
             ->actions([
                 Tables\Actions\ViewAction::make()
                     ->label('Detail Audit')
                     ->icon('heroicon-o-eye')
                     ->color('primary')
-                    ->modalHeading('Detail Audit Trail Penghapusan SPPD'),
+                    ->modalHeading('Detail Aktivitas & Audit Trail SPPD'),
             ])
             ->bulkActions([])
-            ->emptyStateHeading('Belum Ada Riwayat Penghapusan SPPD')
-            ->emptyStateDescription('Setiap penghapusan SPPD akibat penghapusan Memo akan tercatat secara otomatis di halaman Log SPPD ini.')
+            ->emptyStateHeading('Belum Ada Riwayat Aktivitas SPPD')
+            ->emptyStateDescription('Setiap pembuatan, perubahan, pengajuan, persetujuan, penolakan, maupun penghapusan SPPD akan tercatat secara otomatis di sini.')
             ->emptyStateIcon('heroicon-o-shield-check');
     }
 

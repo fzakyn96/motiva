@@ -26,6 +26,45 @@ class RecapTableSupport
         return $record->approvalRequests()->with(['steps.policyStep'])->latest('id')->first();
     }
 
+    /**
+     * Return IDs of pending recap ApprovalRequests that the given user can actually act on at the current step.
+     *
+     * @return array<int, int>
+     */
+    public static function actionablePendingIds(Builder $query, ?\App\Models\User $user = null): array
+    {
+        $user = $user ?? (\Filament\Facades\Filament::auth()->user() ?? auth()->user());
+        $pendingQuery = (clone $query)->where('status', 'pending');
+
+        if (! $user || $user->hasAnyRole(['Superadmin', 'Admin'])) {
+            return $pendingQuery->pluck('id')->all();
+        }
+
+        $employee = $user->employee;
+        if (! $employee) {
+            return [];
+        }
+
+        $resolver = new ApprovalResolver();
+
+        return $pendingQuery
+            ->with(['requester', 'steps.policyStep', 'document'])
+            ->get()
+            ->filter(fn (ApprovalRequest $request): bool => $resolver->canApprove($request, $employee))
+            ->pluck('id')
+            ->all();
+    }
+
+    public static function countActionablePending(Builder $query, ?\App\Models\User $user = null): int
+    {
+        $user = $user ?? (\Filament\Facades\Filament::auth()->user() ?? auth()->user());
+        if (! $user || $user->hasAnyRole(['Superadmin', 'Admin'])) {
+            return (clone $query)->where('status', 'pending')->count();
+        }
+
+        return count(static::actionablePendingIds($query, $user));
+    }
+
     public static function statusColumn(): Tables\Columns\TextColumn
     {
         return Tables\Columns\TextColumn::make('recap_approval_status')
@@ -108,7 +147,7 @@ class RecapTableSupport
 
                     Notification::make()
                         ->title('Rekap Diajukan')
-                        ->body("Pengajuan review rekap (#{$req->id}) berhasil dibuat.")
+                        ->body("Pengajuan rekap berhasil dikirim.")
                         ->success()
                         ->send();
                 }),

@@ -161,4 +161,30 @@ class DomainSppdRateStandardTest extends TestCase
             'pocket_money_rate' => 135000,
         ]);
     }
+
+    public function test_sppd_settings_page_saves_service_fee_and_manfee_rounding_mode(): void
+    {
+        $hrUser = User::factory()->create();
+        $hrUser->assignRole('HR');
+
+        $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        Livewire::test(\App\Filament\Admin\Pages\SppdSettingsPage::class)
+            ->assertSuccessful()
+            ->fillForm([
+                'form_filler_role' => 'Staff',
+                'transport_service_fee_percent' => 2.5,
+                'transport_manfee_percent' => 5.0,
+                'travel_manfee_percent' => 6.0,
+                'manfee_rounding_mode' => 'up',
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $setting = \App\Models\ReimbursementSetting::current()->fresh();
+        $this->assertEquals(2.5, (float) $setting->transport_service_fee_percent);
+        $this->assertSame('up', $setting->manfee_rounding_mode);
+        $this->assertEquals(1001.0, $setting->roundManfee(1000.1));
+    }
 }

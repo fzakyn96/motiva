@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\SppdCost;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Storage;
 
 class SppdCostPrintController extends Controller
 {
@@ -63,6 +64,49 @@ class SppdCostPrintController extends Controller
             $hasEmployeeCostSignature
         );
 
+        $evidenceItems = [];
+        $evidenceGroups = [
+            'Bukti Umum Biaya SPPD' => $cost->general_evidence ?? [],
+            'Bukti Transportasi' => $cost->transport_evidence ?? [],
+            'Bukti Biaya Harian / Hotel' => $cost->per_diem_evidence ?? [],
+            'Bukti Biaya Lain-Lain' => $cost->other_evidence ?? [],
+        ];
+
+        $disk = Storage::disk('public');
+        foreach ($evidenceGroups as $groupLabel => $paths) {
+            if (! is_array($paths)) {
+                continue;
+            }
+            foreach ($paths as $path) {
+                if (! is_string($path) || $path === '' || ! $disk->exists($path)) {
+                    continue;
+                }
+                $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+                $filename = basename($path);
+                if (in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+                    $mime = match ($ext) {
+                        'png' => 'image/png',
+                        'webp' => 'image/webp',
+                        default => 'image/jpeg',
+                    };
+                    $dataUri = 'data:' . $mime . ';base64,' . base64_encode($disk->get($path));
+                    $evidenceItems[] = [
+                        'type' => 'image',
+                        'group' => $groupLabel,
+                        'filename' => $filename,
+                        'data_uri' => $dataUri,
+                    ];
+                } else {
+                    $evidenceItems[] = [
+                        'type' => 'pdf',
+                        'group' => $groupLabel,
+                        'filename' => $filename,
+                        'size_kb' => round($disk->size($path) / 1024, 1),
+                    ];
+                }
+            }
+        }
+
         $pdf = Pdf::loadView('sppd-costs.print', compact(
             'cost',
             'sppd',
@@ -70,7 +114,8 @@ class SppdCostPrintController extends Controller
             'signerName',
             'signerPosition',
             'signerSignatureRender',
-            'employeeSignatureRender'
+            'employeeSignatureRender',
+            'evidenceItems'
         ));
         $pdf->setPaper('a4', 'portrait');
 

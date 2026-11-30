@@ -2,18 +2,20 @@
 
 namespace App\Filament\Admin\Widgets;
 
+use App\Filament\Admin\Widgets\Concerns\AppliesDashboardFilters;
 use App\Models\Memo;
-use App\Models\OfficialTravelRecap;
+use App\Models\OvertimeOrder;
 use App\Models\Sppd;
-use App\Models\TransportAccommodationRecap;
 use Filament\Widgets\ChartWidget;
 use Illuminate\Database\Eloquent\Builder;
 
 class ExecutivePipelineChartWidget extends ChartWidget
 {
-    protected static ?string $heading = 'Pipeline & Distribusi Status Dokumen Perjalanan Dinas';
-    protected static ?string $description = 'Rekapitulasi progres penyelesaian Memo Dinas, SPPD, Kalkulasi Biaya, dan Rekap Tagihan';
-    protected static ?int $sort = 3;
+    use AppliesDashboardFilters;
+
+    protected static ?string $heading = 'Pipeline Penyelesaian Perjalanan Dinas & Lembur';
+    protected static ?string $description = 'Distribusi progres dokumen Memo, SPPD, Biaya SPPD, SPKL Perintah (Bag. A), dan SPKL Selesai (Bag. B)';
+    protected static ?int $sort = 4;
 
     protected int | string | array $columnSpan = [
         'default' => 'full',
@@ -32,23 +34,23 @@ class ExecutivePipelineChartWidget extends ChartWidget
 
     protected function getData(): array
     {
-        $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        $employee = $user?->employee;
-        $isAllAccess = ! $user || $user->hasRole(['Superadmin', 'Admin', 'Division Head']) || (bool) $employee?->isBusinessDivisionHead() || ($user->hasRole('HR') && ! $employee?->work_area_id);
+        $scope = $this->resolveDashboardScope();
+        $employee = $scope['employee'];
+        $workAreaId = $scope['workAreaId'];
+        $isAllAccess = $scope['isAllAccess'];
 
         // 1. Memo Query
         $memoQuery = Memo::query();
-        if (! $isAllAccess && $employee) {
+        if ($workAreaId) {
+            $memoQuery->whereHas('creator', fn (Builder $cq) => $cq->where('work_area_id', $workAreaId));
+        } elseif (! $isAllAccess && $employee) {
             $memoQuery->where(function (Builder $q) use ($employee) {
-                if ($employee->work_area_id) {
-                    $q->whereHas('creator', fn (Builder $cq) => $cq->where('work_area_id', $employee->work_area_id));
-                } else {
-                    $q->where('department_id', $employee->department_id)
-                        ->orWhere('creator_employee_id', $employee->id)
-                        ->orWhereHas('creator', fn (Builder $cq) => $cq->where('manager_id', $employee->id));
-                }
+                $q->where('department_id', $employee->department_id)
+                    ->orWhere('creator_employee_id', $employee->id)
+                    ->orWhereHas('creator', fn (Builder $cq) => $cq->where('manager_id', $employee->id));
             });
         }
+        $this->applyPeriodFilter($memoQuery, 'created_at', $scope);
 
         $memoApproved = (clone $memoQuery)->where('status', 'approved')->count();
         $memoPending = (clone $memoQuery)->where('status', 'pending')->count();
@@ -56,60 +58,51 @@ class ExecutivePipelineChartWidget extends ChartWidget
 
         // 2. SPPD Query
         $sppdQuery = Sppd::query();
-        if (! $isAllAccess && $employee) {
+        if ($workAreaId) {
+            $sppdQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId));
+        } elseif (! $isAllAccess && $employee) {
             $sppdQuery->whereHas('employee', function (Builder $q) use ($employee) {
-                if ($employee->work_area_id) {
-                    $q->where('work_area_id', $employee->work_area_id);
-                } else {
-                    $q->where('department_id', $employee->department_id)
-                        ->orWhere('manager_id', $employee->id)
-                        ->orWhere('id', $employee->id);
-                }
+                $q->where('department_id', $employee->department_id)
+                    ->orWhere('manager_id', $employee->id)
+                    ->orWhere('id', $employee->id);
             });
         }
+        $this->applyPeriodFilter($sppdQuery, 'created_at', $scope);
 
         $sppdApproved = (clone $sppdQuery)->where('status', 'approved')->count();
         $sppdPending = (clone $sppdQuery)->where('status', 'pending')->count();
         $sppdOther = (clone $sppdQuery)->whereIn('status', ['draft', 'rejected'])->count();
 
-        // 3. Biaya SPPD (dari SPPD Approved: Sudah Dihitung vs Belum Dihitung)
+        // 3. Biaya SPPD
         $costCalculated = (clone $sppdQuery)->where('status', 'approved')->has('cost')->count();
         $costUncalculated = (clone $sppdQuery)->where('status', 'approved')->doesntHave('cost')->count();
 
-        // 4. Rekap Tiket & Akomodasi vs Rekap Perjalanan Dinas (terpisah)
-        $transportRecaps = TransportAccommodationRecap::with('approvalRequests');
-        $travelRecaps = OfficialTravelRecap::with('approvalRequests');
-        if (! $isAllAccess && $employee?->department_id) {
-            $transportRecaps->where('department_id', $employee->department_id);
-            $travelRecaps->where('department_id', $employee->department_id);
+        // 4. SPKL Lembur (Bagian A & Bagian B)
+        $otQuery = OvertimeOrder::query();
+        if ($workAreaId) {
+            $otQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId));
+        } elseif (! $isAllAccess && $employee) {
+            $otQuery->whereHas('employee', function (Builder $q) use ($employee) {
+                $q->where('department_id', $employee->department_id)
+                    ->orWhere('manager_id', $employee->id)
+                    ->orWhere('id', $employee->id);
+            });
         }
+        $this->applyPeriodFilter($otQuery, 'overtime_date', $scope);
 
-        $countRecapByStatus = function ($recaps): array {
-            $approved = 0;
-            $pending = 0;
-            $other = 0;
-            foreach ($recaps as $recap) {
-                $status = $recap->approvalRequests->sortByDesc('id')->first()?->status;
-                if ($status === 'approved') {
-                    $approved++;
-                } elseif ($status === 'pending') {
-                    $pending++;
-                } else {
-                    $other++;
-                }
-            }
+        $otCmdApproved = (clone $otQuery)->where('command_status', 'approved')->count();
+        $otCmdPending = (clone $otQuery)->where('command_status', 'pending')->count();
+        $otCmdRejected = (clone $otQuery)->where('command_status', 'rejected')->count();
 
-            return [$approved, $pending, $other];
-        };
-
-        [$transportApproved, $transportPending, $transportOther] = $countRecapByStatus($transportRecaps->get());
-        [$travelApproved, $travelPending, $travelOther] = $countRecapByStatus($travelRecaps->get());
+        $otRptApproved = (clone $otQuery)->where('report_status', 'approved')->count();
+        $otRptPending = (clone $otQuery)->whereIn('status', ['command_approved', 'report_pending'])->count();
+        $otRptRejected = (clone $otQuery)->where('report_status', 'rejected')->count();
 
         return [
             'datasets' => [
                 [
                     'label' => 'Disetujui / Terhitung',
-                    'data' => [$memoApproved, $sppdApproved, $costCalculated, $transportApproved, $travelApproved],
+                    'data' => [$memoApproved, $sppdApproved, $costCalculated, $otCmdApproved, $otRptApproved],
                     'backgroundColor' => '#10b981',
                     'borderColor' => '#059669',
                     'borderWidth' => 1,
@@ -117,7 +110,7 @@ class ExecutivePipelineChartWidget extends ChartWidget
                 ],
                 [
                     'label' => 'Menunggu Proses / Hitung',
-                    'data' => [$memoPending, $sppdPending, $costUncalculated, $transportPending, $travelPending],
+                    'data' => [$memoPending, $sppdPending, $costUncalculated, $otCmdPending, $otRptPending],
                     'backgroundColor' => '#f59e0b',
                     'borderColor' => '#d97706',
                     'borderWidth' => 1,
@@ -125,14 +118,14 @@ class ExecutivePipelineChartWidget extends ChartWidget
                 ],
                 [
                     'label' => 'Draf / Ditolak',
-                    'data' => [$memoOther, $sppdOther, 0, $transportOther, $travelOther],
+                    'data' => [$memoOther, $sppdOther, 0, $otCmdRejected, $otRptRejected],
                     'backgroundColor' => '#94a3b8',
                     'borderColor' => '#64748b',
                     'borderWidth' => 1,
                     'borderRadius' => 6,
                 ],
             ],
-            'labels' => ['Memo Dinas', 'SPPD', 'Kalkulasi Biaya', 'Rekap Tiket & Akomodasi', 'Rekap Perjalanan Dinas'],
+            'labels' => ['Memo Dinas', 'SPPD', 'Biaya SPPD', 'SPKL Perintah', 'SPKL Selesai'],
         ];
     }
 
@@ -141,4 +134,3 @@ class ExecutivePipelineChartWidget extends ChartWidget
         return 'bar';
     }
 }
-

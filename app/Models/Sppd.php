@@ -39,6 +39,49 @@ class Sppd extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        static::created(function (Sppd $sppd): void {
+            \App\Services\Audit\DocumentAuditLogger::logSppd(
+                $sppd,
+                'created',
+                'Dokumen SPPD dibuat (Status: ' . ($sppd->status ?: 'draft') . ').'
+            );
+        });
+
+        static::updated(function (Sppd $sppd): void {
+            if ($sppd->wasChanged('status')) {
+                $status = (string) $sppd->status;
+                \App\Services\Audit\DocumentAuditLogger::logSppd(
+                    $sppd,
+                    \App\Services\Audit\DocumentAuditLogger::resolveStatusAction($status),
+                    \App\Services\Audit\DocumentAuditLogger::statusActionNote('SPPD', $status)
+                );
+
+                return;
+            }
+
+            $dirtyKeys = array_diff(array_keys($sppd->getChanges()), ['updated_at']);
+            if (! empty($dirtyKeys)) {
+                \App\Services\Audit\DocumentAuditLogger::logSppd(
+                    $sppd,
+                    'updated',
+                    'Data SPPD diperbarui (' . implode(', ', $dirtyKeys) . ').'
+                );
+            }
+        });
+
+        static::deleting(function (Sppd $sppd): void {
+            if (! \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs) {
+                \App\Services\Audit\DocumentAuditLogger::logSppd(
+                    $sppd,
+                    'deleted',
+                    'Dokumen SPPD dihapus.'
+                );
+            }
+        });
+    }
+
     public function businessTrip()
     {
         return $this->belongsTo(BusinessTrip::class);

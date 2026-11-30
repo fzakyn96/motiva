@@ -10,6 +10,7 @@ class ReimbursementSetting extends Model
         'transport_service_fee_percent',
         'transport_manfee_percent',
         'travel_manfee_percent',
+        'manfee_rounding_mode',
     ];
 
     protected function casts(): array
@@ -27,7 +28,18 @@ class ReimbursementSetting extends Model
             'transport_service_fee_percent' => 0,
             'transport_manfee_percent' => 5.00,
             'travel_manfee_percent' => 6.00,
+            'manfee_rounding_mode' => 'nearest',
         ]);
+    }
+
+    public function roundManfee(float $amount): float
+    {
+        return match ($this->manfee_rounding_mode ?: 'nearest') {
+            'up' => ceil($amount),
+            'down' => floor($amount),
+            'none' => round($amount, 2),
+            default => round($amount, 0),
+        };
     }
 }
 

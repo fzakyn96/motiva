@@ -10,7 +10,7 @@ class ListOvertimeOrders extends ListRecords
 {
     protected static string $resource = OvertimeOrderResource::class;
 
-    protected static ?string $title = 'Surat Perintah Kerja Lembur (SPKL)';
+    protected static ?string $title = 'Lembur';
 
     protected function getHeaderActions(): array
     {

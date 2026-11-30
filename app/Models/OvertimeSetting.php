@@ -14,6 +14,15 @@ class OvertimeSetting extends Model
         'max_weekly_hours',
         'compliance_mode',
         'compliance_notes',
+        'monthly_divisor_hours',
+        'tariff_base_percentage',
+        'weekday_first_hour_multiplier',
+        'weekday_next_hour_multiplier',
+        'holiday_tier1_max_hours',
+        'holiday_tier1_multiplier',
+        'holiday_tier2_multiplier',
+        'holiday_tier3_multiplier',
+        'rounding_mode',
     ];
 
     protected function casts(): array
@@ -22,6 +31,14 @@ class OvertimeSetting extends Model
             'allowed_creator_roles' => 'array',
             'max_daily_hours_weekday' => 'float',
             'max_weekly_hours' => 'float',
+            'monthly_divisor_hours' => 'float',
+            'tariff_base_percentage' => 'float',
+            'weekday_first_hour_multiplier' => 'float',
+            'weekday_next_hour_multiplier' => 'float',
+            'holiday_tier1_max_hours' => 'float',
+            'holiday_tier1_multiplier' => 'float',
+            'holiday_tier2_multiplier' => 'float',
+            'holiday_tier3_multiplier' => 'float',
         ];
     }
 
@@ -34,6 +51,15 @@ class OvertimeSetting extends Model
             'max_daily_hours_weekday' => 4.00,
             'max_weekly_hours' => 18.00,
             'compliance_mode' => 'warning',
+            'monthly_divisor_hours' => 173.00,
+            'tariff_base_percentage' => 75.00,
+            'weekday_first_hour_multiplier' => 1.50,
+            'weekday_next_hour_multiplier' => 2.00,
+            'holiday_tier1_max_hours' => 8.00,
+            'holiday_tier1_multiplier' => 2.00,
+            'holiday_tier2_multiplier' => 3.00,
+            'holiday_tier3_multiplier' => 4.00,
+            'rounding_mode' => 'nearest',
         ]);
     }
 

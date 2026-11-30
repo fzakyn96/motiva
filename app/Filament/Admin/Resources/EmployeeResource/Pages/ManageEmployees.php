@@ -21,41 +21,73 @@ class ManageEmployees extends ManageRecords
     {
         return [
             Actions\Action::make('export')
-                ->label('Export XLS')
+                ->label('Export Excel (.xlsx)')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->color('success')
                 ->action(function (CsvImportExportService $service) {
-                    $rows = Employee::with(['department', 'position', 'manager', 'user'])
+                    $rows = Employee::with(['organization', 'department', 'workArea', 'position', 'manager', 'user.roles'])
                         ->orderBy('name')
                         ->get()
                         ->map(fn (Employee $emp): array => [
                             $emp->identity_number,
                             $emp->name,
-                            $emp->department?->name ?? '',
-                            $emp->department?->code ?? '',
-                            $emp->position?->name ?? '',
-                            $emp->position?->code ?? '',
-                            $emp->manager?->identity_number ?? $emp->manager?->name ?? '',
-                            $emp->user?->email ?? '',
                             $emp->user?->username ?? '',
+                            $emp->user?->email ?? '',
+                            $emp->user?->roles?->pluck('name')->implode(', ') ?? '',
+                            $emp->organization?->code ?? $emp->organization?->name ?? '',
+                            $emp->department?->code ?? $emp->department?->name ?? '',
+                            $emp->workArea?->name ?? '',
+                            $emp->position?->code ?? $emp->position?->name ?? '',
+                            $emp->manager?->identity_number ?? $emp->manager?->name ?? '',
+                            (string) ($emp->base_salary ?? 0),
+                            (string) ($emp->position_allowance ?? 0),
+                            $emp->overtime_work_mode ?? 'non_shift',
                         ]);
 
-                    return $service->streamXlsDownload(
-                        'data-pegawai-' . now()->format('Y-m-d') . '.xls',
-                        ['nip', 'nama_pegawai', 'unit_kerja', 'kode_unit_kerja', 'jabatan', 'kode_jabatan', 'atasan_langsung', 'email', 'username'],
+                    return $service->streamXlsxDownload(
+                        'data-pegawai-' . now()->format('Y-m-d') . '.xlsx',
+                        ['nip', 'nama_pegawai', 'username', 'email', 'role', 'perusahaan', 'unit_kerja', 'area_kerja', 'jabatan', 'atasan_langsung', 'upah_dasar', 'tunjangan_posisi', 'pola_lembur'],
                         $rows,
                         'Data Pegawai'
                     );
                 }),
             Actions\Action::make('import')
-                ->label('Import XLS')
+                ->label('Import Excel')
                 ->icon('heroicon-o-arrow-up-tray')
                 ->color('info')
-                ->modalHeading('Import Data Pegawai (XLS)')
-                ->modalDescription('Unggah file Excel (.xls) dengan kolom: nip, nama_pegawai, unit_kerja/kode_unit_kerja, jabatan/kode_jabatan, atasan_langsung, email, username.')
+                ->modalHeading('Import Data Pegawai (Excel)')
+                ->modalDescription('Tambahkan atau perbarui data pegawai sekaligus beserta akun login DIGIO (username & role) secara otomatis.')
+                ->modalWidth('xl')
+                ->modalSubmitActionLabel('Import Sekarang')
+                ->modalSubmitAction(fn (Actions\StaticAction $action) => $action->icon('heroicon-o-check-circle')->color('primary'))
+                ->modalCancelAction(fn (Actions\StaticAction $action) => $action->label('Batal')->icon('heroicon-o-x-mark')->color('gray'))
                 ->form([
+                    \Filament\Forms\Components\Section::make('Panduan Singkat')
+                        ->icon('heroicon-o-information-circle')
+                        ->iconColor('info')
+                        ->compact()
+                        ->schema([
+                            \Filament\Forms\Components\Placeholder::make('import_guide')
+                                ->hiddenLabel()
+                                ->content(new \Illuminate\Support\HtmlString(
+                                    '<ol style="margin: 0; padding-left: 1.25rem; font-size: 0.8125rem; line-height: 1.6;">'
+                                    . '<li>Unduh template dinamis <strong>.xlsx</strong> — kolom <em>Role, Perusahaan, Unit Kerja, Area Kerja, Jabatan, Atasan</em> sudah memiliki <strong>dropdown otomatis</strong>.</li>'
+                                    . '<li>Isi kolom <strong>username</strong> sesuai akun DIGIO agar pegawai langsung terhubung ke integrasi Redis SSO.</li>'
+                                    . '<li>Jika data dengan <strong>NIP</strong> yang sama sudah ada, sistem otomatis memperbarui datanya.</li>'
+                                    . '</ol>'
+                                )),
+                            \Filament\Forms\Components\Actions::make([
+                                FormAction::make('download_template')
+                                    ->label('Download Template Import Pegawai (.xlsx)')
+                                    ->icon('heroicon-o-document-arrow-down')
+                                    ->color('success')
+                                    ->button()
+                                    ->size('sm')
+                                    ->action(fn (CsvImportExportService $service) => $service->streamEmployeeImportTemplateXls()),
+                            ])->fullWidth(),
+                        ]),
                     FileUpload::make('file')
-                        ->label('File Excel (.xls)')
+                        ->label('Unggah File Excel (.xlsx)')
                         ->disk('local')
                         ->directory('imports')
                         ->acceptedFileTypes([
@@ -63,22 +95,8 @@ class ManageEmployees extends ManageRecords
                             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                             'text/xml',
                             'application/xml',
+                            'text/csv',
                         ])
-                        ->hintAction(
-                            FormAction::make('download_template')
-                                ->label('Download Template Import Pegawai (.xls)')
-                                ->icon('heroicon-o-document-arrow-down')
-                                ->color('success')
-                                ->action(function (CsvImportExportService $service) {
-                                    return $service->streamXlsDownload(
-                                        'template-import-pegawai.xls',
-                                        ['nip', 'nama_pegawai', 'unit_kerja', 'kode_unit_kerja', 'jabatan', 'kode_jabatan', 'atasan_langsung', 'email', 'username'],
-                                        [
-                                            ['PKJ-2026001', 'Budi Santoso', 'MESI', 'MESI', 'Staff', 'STF', 'PKJ-MGR001', 'budi.santoso@perusahaan.co.id', 'budi.santoso'],
-                                        ]
-                                    );
-                                })
-                        )
                         ->required(),
                 ])
                 ->action(function (array $data, CsvImportExportService $service): void {
@@ -92,7 +110,16 @@ class ManageEmployees extends ManageRecords
                 }),
             Actions\CreateAction::make()
                 ->label('Tambah Pegawai')
-                ->icon('heroicon-o-plus'),
+                ->icon('heroicon-o-user-plus')
+                ->color('primary')
+                ->createAnother(false)
+                ->modalHeading('Tambah Pegawai Baru')
+                ->modalDescription('Daftarkan data pegawai sekaligus akun login DIGIO (username & role) dalam satu langkah.')
+                ->modalWidth('4xl')
+                ->modalSubmitActionLabel('Simpan Pegawai')
+                ->modalSubmitAction(fn (Actions\StaticAction $action) => $action->icon('heroicon-o-check-circle')->color('primary'))
+                ->modalCancelAction(fn (Actions\StaticAction $action) => $action->label('Batal')->icon('heroicon-o-x-mark')->color('gray'))
+                ->mutateFormDataUsing(fn (array $data): array => EmployeeResource::syncUserAccountFromForm($data)),
         ];
     }
 }
