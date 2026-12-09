@@ -18,5 +18,9 @@ class DatabaseSeeder extends Seeder
             SppdRateStandardSeeder::class,
             SimulationSeeder::class,
         ]);
+
+        \App\Models\OvertimeSetting::firstOrCreate([], [
+            'allowed_creator_roles' => ['HR'],
+        ]);
     }
 }

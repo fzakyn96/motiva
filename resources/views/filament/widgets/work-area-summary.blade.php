@@ -50,6 +50,115 @@
             font-weight: 700;
             line-height: 1.3;
         }
+        .was-mobile-list {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+        @media (min-width: 768px) {
+            .was-mobile-list {
+                display: none;
+            }
+        }
+        .was-mobile-card {
+            border-radius: 0.875rem;
+            border: 1px solid #e5e7eb;
+            background: #ffffff;
+            padding: 0.9rem 1rem;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        }
+        .dark .was-mobile-card {
+            border-color: rgba(255, 255, 255, 0.1);
+            background: rgba(255, 255, 255, 0.04);
+        }
+        .was-mobile-card.is-total {
+            border-color: #bfdbfe;
+            background: #eff6ff;
+        }
+        .dark .was-mobile-card.is-total {
+            border-color: rgba(96, 165, 250, 0.35);
+            background: rgba(59, 130, 246, 0.1);
+        }
+        .was-mobile-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding-bottom: 0.625rem;
+            border-bottom: 1px solid #f3f4f6;
+        }
+        .dark .was-mobile-head {
+            border-bottom-color: rgba(255, 255, 255, 0.08);
+        }
+        .was-mobile-title-wrap {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.4rem;
+            min-width: 0;
+        }
+        .was-mobile-title {
+            font-size: 0.9375rem;
+            font-weight: 700;
+            color: #111827;
+            line-height: 1.3;
+        }
+        .dark .was-mobile-title {
+            color: #f9fafb;
+        }
+        .was-mobile-sub {
+            width: 100%;
+            font-size: 0.75rem;
+            color: #6b7280;
+            margin-top: 0.125rem;
+        }
+        .dark .was-mobile-sub {
+            color: #9ca3af;
+        }
+        .was-mobile-rows {
+            display: flex;
+            flex-direction: column;
+            margin-top: 0.25rem;
+        }
+        .was-mobile-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.45rem 0;
+            font-size: 0.8125rem;
+            border-bottom: 1px dashed #f3f4f6;
+        }
+        .dark .was-mobile-row {
+            border-bottom-color: rgba(255, 255, 255, 0.07);
+        }
+        .was-mobile-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+        .was-mobile-label {
+            color: #6b7280;
+            line-height: 1.3;
+        }
+        .dark .was-mobile-label {
+            color: #9ca3af;
+        }
+        .was-mobile-val {
+            font-weight: 700;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            color: #111827;
+        }
+        .dark .was-mobile-val {
+            color: #f9fafb;
+        }
+        .was-mobile-val.is-green { color: #059669; }
+        .dark .was-mobile-val.is-green { color: #34d399; }
+        .was-mobile-val.is-amber { color: #d97706; }
+        .dark .was-mobile-val.is-amber { color: #fbbf24; }
+        .was-mobile-val.is-blue { color: #2563eb; }
+        .dark .was-mobile-val.is-blue { color: #60a5fa; }
     </style>
 
     <div class="space-y-6">
@@ -216,33 +325,37 @@
             </div>
 
             {{-- Tampilan Mobile (Kartu Responsif) --}}
-            <div class="md:hidden space-y-3">
+            <div class="was-mobile-list">
                 @forelse ($tripRows as $row)
-                    <div class="rounded-xl border border-gray-200 bg-white p-3.5 space-y-2.5 dark:border-white/10 dark:bg-white/5">
-                        <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <div class="text-sm font-bold text-gray-950 dark:text-white">{{ $row['name'] }}</div>
-                                <div class="text-xs text-gray-500 dark:text-gray-400">
-                                    {{ $isByArea ? $row['code'] : ($row['position'] . (! empty($row['nip']) ? ' • ' . $row['nip'] : '')) }}
-                                </div>
+                    <div class="was-mobile-card">
+                        <div class="was-mobile-head">
+                            <div class="was-mobile-title-wrap">
+                                <span class="was-mobile-title">{{ $row['name'] }}</span>
+                                @if ($isByArea)
+                                    <x-filament::badge color="gray" size="sm">{{ $row['code'] }}</x-filament::badge>
+                                @else
+                                    <div class="was-mobile-sub">
+                                        {{ $row['position'] . (! empty($row['nip']) ? ' • ' . $row['nip'] : '') }}
+                                    </div>
+                                @endif
                             </div>
                             <x-filament::badge :color="$row['sppd_approved'] > 0 ? 'info' : 'gray'" size="sm">
                                 SPPD {{ $row['sppd_approved'] }}/{{ $row['sppd_total'] }}
                             </x-filament::badge>
                         </div>
-                        <div class="grid grid-cols-1 gap-1.5 border-t border-gray-100 pt-2 text-xs dark:border-white/10">
-                            <div class="flex items-center justify-between">
-                                <span class="text-gray-500 dark:text-gray-400">Realisasi Biaya SPPD</span>
-                                <span class="font-semibold text-gray-950 dark:text-white">Rp {{ number_format($row['sppd_cost'], 0, ',', '.') }}</span>
+                        <div class="was-mobile-rows">
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Realisasi Biaya SPPD</span>
+                                <span class="was-mobile-val">Rp {{ number_format($row['sppd_cost'], 0, ',', '.') }}</span>
                             </div>
                             @if ($isByArea)
-                                <div class="flex items-center justify-between">
-                                    <span class="text-gray-500 dark:text-gray-400">Rekap Perjalanan Dinas ({{ $row['travel_recap_count'] }} dok)</span>
-                                    <span class="font-semibold text-success-600 dark:text-success-400">Rp {{ number_format($row['travel_recap_total'], 0, ',', '.') }}</span>
+                                <div class="was-mobile-row">
+                                    <span class="was-mobile-label">Rekap Perjalanan Dinas ({{ $row['travel_recap_count'] }} dok)</span>
+                                    <span class="was-mobile-val is-green">Rp {{ number_format($row['travel_recap_total'], 0, ',', '.') }}</span>
                                 </div>
-                                <div class="flex items-center justify-between">
-                                    <span class="text-gray-500 dark:text-gray-400">Rekap Tiket &amp; Akomodasi ({{ $row['transport_recap_count'] }} dok)</span>
-                                    <span class="font-semibold text-primary-600 dark:text-primary-400">Rp {{ number_format($row['transport_recap_total'], 0, ',', '.') }}</span>
+                                <div class="was-mobile-row">
+                                    <span class="was-mobile-label">Rekap Tiket &amp; Akomodasi ({{ $row['transport_recap_count'] }} dok)</span>
+                                    <span class="was-mobile-val is-amber">Rp {{ number_format($row['transport_recap_total'], 0, ',', '.') }}</span>
                                 </div>
                             @endif
                         </div>
@@ -252,6 +365,35 @@
                         Belum ada data perjalanan dinas pada periode ini.
                     </div>
                 @endforelse
+
+                @if (! empty($tripRows))
+                    <div class="was-mobile-card is-total">
+                        <div class="was-mobile-head">
+                            <div class="was-mobile-title-wrap">
+                                <span class="was-mobile-title">{{ $isByArea ? 'Grand Total' : 'Total ' . $summary['areaLabel'] }}</span>
+                            </div>
+                            <x-filament::badge color="info" size="sm">
+                                SPPD {{ $totals['sppd_approved'] }}/{{ $totals['sppd_total'] }}
+                            </x-filament::badge>
+                        </div>
+                        <div class="was-mobile-rows">
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Realisasi Biaya SPPD</span>
+                                <span class="was-mobile-val">Rp {{ number_format($totals['sppd_cost'], 0, ',', '.') }}</span>
+                            </div>
+                            @if ($isByArea)
+                                <div class="was-mobile-row">
+                                    <span class="was-mobile-label">Rekap Perjalanan Dinas ({{ $totals['travel_recap_count'] }} dok)</span>
+                                    <span class="was-mobile-val is-green">Rp {{ number_format($totals['travel_recap_total'], 0, ',', '.') }}</span>
+                                </div>
+                                <div class="was-mobile-row">
+                                    <span class="was-mobile-label">Rekap Tiket &amp; Akomodasi ({{ $totals['transport_recap_count'] }} dok)</span>
+                                    <span class="was-mobile-val is-amber">Rp {{ number_format($totals['transport_recap_total'], 0, ',', '.') }}</span>
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                @endif
             </div>
         </x-filament::section>
 
@@ -352,28 +494,32 @@
             </div>
 
             {{-- Tampilan Mobile (Kartu Responsif) --}}
-            <div class="md:hidden space-y-3">
+            <div class="was-mobile-list">
                 @forelse ($overtimeRows as $row)
-                    <div class="rounded-xl border border-gray-200 bg-white p-3.5 space-y-2.5 dark:border-white/10 dark:bg-white/5">
-                        <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <div class="text-sm font-bold text-gray-950 dark:text-white">{{ $row['name'] }}</div>
-                                <div class="text-xs text-gray-500 dark:text-gray-400">
-                                    {{ $isByArea ? $row['code'] : ($row['position'] . (! empty($row['nip']) ? ' • ' . $row['nip'] : '')) }}
-                                </div>
+                    <div class="was-mobile-card">
+                        <div class="was-mobile-head">
+                            <div class="was-mobile-title-wrap">
+                                <span class="was-mobile-title">{{ $row['name'] }}</span>
+                                @if ($isByArea)
+                                    <x-filament::badge color="gray" size="sm">{{ $row['code'] }}</x-filament::badge>
+                                @else
+                                    <div class="was-mobile-sub">
+                                        {{ $row['position'] . (! empty($row['nip']) ? ' • ' . $row['nip'] : '') }}
+                                    </div>
+                                @endif
                             </div>
                             <x-filament::badge :color="$row['ot_approved'] > 0 ? 'warning' : 'gray'" size="sm">
                                 SPKL {{ $row['ot_approved'] }}/{{ $row['ot_total'] }}
                             </x-filament::badge>
                         </div>
-                        <div class="grid grid-cols-2 gap-2 border-t border-gray-100 pt-2 text-xs dark:border-white/10">
-                            <div>
-                                <div class="text-gray-500 dark:text-gray-400">Jam Lembur</div>
-                                <div class="font-semibold text-gray-950 dark:text-white">{{ number_format($row['ot_hours'], 1) }} jam</div>
+                        <div class="was-mobile-rows">
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Jam Lembur</span>
+                                <span class="was-mobile-val">{{ number_format($row['ot_hours'], 1) }} jam</span>
                             </div>
-                            <div class="text-end">
-                                <div class="text-gray-500 dark:text-gray-400">Nilai Lembur</div>
-                                <div class="font-semibold text-primary-600 dark:text-primary-400">Rp {{ number_format($row['ot_pay'], 0, ',', '.') }}</div>
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Nilai Lembur</span>
+                                <span class="was-mobile-val is-amber">Rp {{ number_format($row['ot_pay'], 0, ',', '.') }}</span>
                             </div>
                         </div>
                     </div>
@@ -382,6 +528,29 @@
                         Belum ada data lembur pada periode ini.
                     </div>
                 @endforelse
+
+                @if (! empty($overtimeRows))
+                    <div class="was-mobile-card is-total">
+                        <div class="was-mobile-head">
+                            <div class="was-mobile-title-wrap">
+                                <span class="was-mobile-title">{{ $isByArea ? 'Grand Total' : 'Total ' . $summary['areaLabel'] }}</span>
+                            </div>
+                            <x-filament::badge color="warning" size="sm">
+                                SPKL {{ $totals['ot_approved'] }}/{{ $totals['ot_total'] }}
+                            </x-filament::badge>
+                        </div>
+                        <div class="was-mobile-rows">
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Total Jam Lembur</span>
+                                <span class="was-mobile-val">{{ number_format($totals['ot_hours'], 1) }} jam</span>
+                            </div>
+                            <div class="was-mobile-row">
+                                <span class="was-mobile-label">Total Nilai Lembur</span>
+                                <span class="was-mobile-val is-amber">Rp {{ number_format($totals['ot_pay'], 0, ',', '.') }}</span>
+                            </div>
+                        </div>
+                    </div>
+                @endif
             </div>
         </x-filament::section>
     </div>

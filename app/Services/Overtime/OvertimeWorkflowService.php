@@ -52,7 +52,7 @@ class OvertimeWorkflowService
 
         $policy = ApprovalPolicy::firstOrCreate(
             ['model_type' => OvertimeOrder::class . ':command'],
-            ['name' => 'Persetujuan Perintah Kerja Lembur (Bagian A)']
+            ['name' => 'Persetujuan Perintah Kerja Lembur']
         );
 
         $step = ApprovalPolicyStep::firstOrCreate(
@@ -166,7 +166,7 @@ class OvertimeWorkflowService
                     $order,
                     $manager,
                     'command_manager',
-                    $notes ?: 'Menyetujui Surat Perintah Kerja Lembur (Bagian A)',
+                    $notes ?: 'Menyetujui Surat Perintah Kerja Lembur',
                     $manager->user
                 );
             }
@@ -196,7 +196,7 @@ class OvertimeWorkflowService
     public function submitReport(OvertimeOrder $order, Employee $employee, array $data): ApprovalRequest
     {
         if ($order->command_status !== 'approved') {
-            throw new Exception('Perintah Kerja Lembur (Bagian A) belum disetujui Manajer.');
+            throw new Exception('Perintah Kerja Lembur belum disetujui Manajer.');
         }
 
         if ((string) $order->employee_id !== (string) $employee->id) {
@@ -254,13 +254,13 @@ class OvertimeWorkflowService
                 $order,
                 $employee,
                 'requester',
-                'Pertanggungjawaban pelaksanaan kerja lembur (Bagian B)',
+                'Pertanggungjawaban pelaksanaan kerja lembur',
                 $user
             );
 
             $policy = ApprovalPolicy::firstOrCreate(
                 ['model_type' => OvertimeOrder::class . ':report'],
-                ['name' => 'Pengesahan Pertanggungjawaban Kerja Lembur (Bagian B)']
+                ['name' => 'Pengesahan Pertanggungjawaban Kerja Lembur']
             );
 
             $step = ApprovalPolicyStep::firstOrCreate(
@@ -334,7 +334,7 @@ class OvertimeWorkflowService
                     $order,
                     $manager,
                     'report_manager',
-                    $notes ?: 'Mengesahkan Pertanggungjawaban Kerja Lembur (Bagian B)',
+                    $notes ?: 'Mengesahkan Pertanggungjawaban Kerja Lembur',
                     $manager->user
                 );
             }
@@ -390,7 +390,7 @@ class OvertimeWorkflowService
             documentTypeLabel: 'Surat Perintah Kerja Lembur',
             documentTitle: (string) ($order->overtime_number ?? ''),
             requesterName: $order->creator?->name ?? ($order->commandApprover?->name ?? 'Manajer'),
-            notes: 'Perintah Kerja Lembur (Bagian A) telah disetujui. Silakan lengkapi Bagian B (Pertanggungjawaban) setelah lembur dilaksanakan.',
+            notes: 'Perintah Kerja Lembur telah disetujui. Silakan lengkapi Pertanggungjawaban setelah lembur dilaksanakan.',
             actionUrl: $url,
             details: array_filter([
                 'Satuan Kerja' => $order->satuan_kerja,

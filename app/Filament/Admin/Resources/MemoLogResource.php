@@ -26,7 +26,7 @@ class MemoLogResource extends Resource
     public static function getNavigationBadge(): ?string
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'Manager'])) {
+        if (! $user || ! $user->hasRole('Superadmin')) {
             return null;
         }
 
@@ -52,8 +52,8 @@ class MemoLogResource extends Resource
             return false;
         }
 
-        // Hanya boleh diakses oleh Manajer dan Superadmin (tidak boleh HR, Supervisor, Staff)
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        // Hanya boleh diakses oleh Superadmin
+        return $user->hasRole('Superadmin');
     }
 
     public static function canViewAny(): bool
@@ -63,7 +63,7 @@ class MemoLogResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public static function canView(Model $record): bool
@@ -73,7 +73,7 @@ class MemoLogResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public static function canCreate(): bool

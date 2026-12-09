@@ -1139,4 +1139,98 @@ class ApprovalEmailNotificationTest extends TestCase
         (new ApprovalResolver())->approve($costReq, $mgrEmp, 'Disetujui Manajer');
         Notification::assertNotSentTo($assignedUser, ApprovalStatusNotification::class);
     }
+
+    public function test_overtime_recap_only_notifies_and_allows_manager_in_same_work_area(): void
+    {
+        $this->seedRoles();
+        Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'IT', 'code' => 'MESI']);
+        $areaSub = \App\Models\WorkArea::create(['department_id' => $dept->id, 'name' => 'Surabaya', 'code' => 'SUB']);
+        $areaJkt = \App\Models\WorkArea::create(['department_id' => $dept->id, 'name' => 'Jakarta', 'code' => 'JKT']);
+
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+
+        $mgrSubUser = User::factory()->create(['email' => 'mgr.sub@motiva.test', 'name' => 'Manager Surabaya']);
+        $mgrSubUser->assignRole('Manager');
+        $mgrSubEmp = Employee::create([
+            'user_id' => $mgrSubUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $areaSub->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'Manager Surabaya',
+            'identity_number' => 'EMP-MGR-SUB',
+        ]);
+        $areaSub->update(['coordinator_employee_id' => $mgrSubEmp->id]);
+
+        $mgrJktUser = User::factory()->create(['email' => 'mgr.jkt@motiva.test', 'name' => 'Manager Jakarta']);
+        $mgrJktUser->assignRole('Manager');
+        $mgrJktEmp = Employee::create([
+            'user_id' => $mgrJktUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $areaJkt->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'Manager Jakarta',
+            'identity_number' => 'EMP-MGR-JKT',
+        ]);
+        $areaJkt->update(['coordinator_employee_id' => $mgrJktEmp->id]);
+
+        $hrSubUser = User::factory()->create(['email' => 'hr.sub@motiva.test', 'name' => 'HR Surabaya']);
+        $hrSubUser->assignRole('HR');
+        $hrSubEmp = Employee::create([
+            'user_id' => $hrSubUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $areaSub->id,
+            'position_id' => $staffPos->id,
+            'name' => 'HR Surabaya',
+            'identity_number' => 'EMP-HR-SUB',
+        ]);
+
+        $workerSub = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $areaSub->id,
+            'position_id' => $staffPos->id,
+            'name' => 'Heru Surabaya',
+            'identity_number' => 'EMP-WRK-SUB',
+        ]);
+
+        $recap = \App\Models\OvertimeRecap::create([
+            'recap_number' => '0001/REKAP-LEMBUR/MESI/04/2026',
+            'period_month' => 4,
+            'period_year' => 2026,
+            'title' => 'Rekap Lembur Surabaya',
+            'department_id' => $dept->id,
+            'creator_id' => $hrSubUser->id,
+            'total_shift_amount' => 500000,
+            'total_non_shift_amount' => 0,
+            'grand_total' => 500000,
+            'status' => 'draft',
+        ]);
+
+        \App\Models\OvertimeRecapItem::create([
+            'overtime_recap_id' => $recap->id,
+            'employee_id' => $workerSub->id,
+            'shift_hours' => 5,
+            'shift_amount' => 500000,
+            'non_shift_hours' => 0,
+            'non_shift_amount' => 0,
+            'total_amount' => 500000,
+        ]);
+
+        $req = $recap->ensureApprovalRequestExists($hrSubEmp);
+
+        // Hanya Manajer Surabaya yang menerima email (tepat 1x) & berwenang menyetujui; Manajer Jakarta tidak
+        Notification::assertSentToTimes($mgrSubUser, ApprovalStatusNotification::class, 1);
+        Notification::assertNotSentTo($mgrJktUser, ApprovalStatusNotification::class);
+
+        $resolver = new ApprovalResolver();
+        $this->assertTrue($resolver->canApprove($req, $mgrSubEmp));
+        $this->assertFalse($resolver->canApprove($req, $mgrJktEmp));
+    }
 }

@@ -31,7 +31,7 @@ class ManagerAuthorityResolver implements AuthorityResolver
         }
 
         // For multi-manager recaps, a manager who already approved an earlier manager step cannot approve a second manager step
-        if (in_array($request->document_type, [\App\Models\TransportAccommodationRecap::class, \App\Models\OfficialTravelRecap::class], true)) {
+        if (in_array($request->document_type, [\App\Models\TransportAccommodationRecap::class, \App\Models\OfficialTravelRecap::class, \App\Models\OvertimeRecap::class], true)) {
             $alreadyApprovedByThisManager = $request->steps()
                 ->where('status', 'approved')
                 ->where('approver_employee_id', $employee->id)

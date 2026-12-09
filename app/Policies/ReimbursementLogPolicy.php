@@ -9,12 +9,12 @@ class ReimbursementLogPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function view(User $user, ReimbursementLog $reimbursementLog): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function create(User $user): bool

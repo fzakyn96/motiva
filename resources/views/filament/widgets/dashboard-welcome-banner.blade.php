@@ -82,6 +82,16 @@
             ];
         }
 
+        if (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny() && ($d['isDivisionHead'] || $user?->hasAnyRole(['Superadmin', 'Admin', 'Manager']))) {
+            $approvalActions[] = [
+                'label' => 'Persetujuan Rekap Lembur',
+                'count' => (int) ($d['pendingOvertimeRecap'] ?? 0),
+                'href' => \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getUrl('index'),
+                'icon' => 'heroicon-o-calculator',
+                'tone' => 'indigo',
+            ];
+        }
+
         $financeActions = [];
         if ($d['isHrOrAdmin'] && \App\Filament\Admin\Resources\SppdCostResource::canViewAny()) {
             $financeActions[] = [
@@ -110,7 +120,7 @@
                 'tone' => 'emerald',
             ];
         }
-        if (\App\Filament\Admin\Resources\OvertimeRecapResource::canViewAny() && ($d['isHrOrAdmin'] || $d['isDivisionHead'])) {
+        if (\App\Filament\Admin\Resources\OvertimeRecapResource::canViewAny() && $d['isHrOrAdmin']) {
             $financeActions[] = [
                 'label' => 'Rekap Bulanan Lembur',
                 'count' => null,
@@ -286,23 +296,17 @@
             }
         }
         .motiva-wb-grid-tiles {
-            display: grid;
-            grid-template-columns: repeat(1, minmax(0, 1fr));
+            display: flex;
+            flex-wrap: wrap;
             gap: 0.5rem;
         }
+        .motiva-wb-grid-tiles > .motiva-wb-tile {
+            flex: 1 1 100%;
+            min-width: 0;
+        }
         @media (min-width: 480px) {
-            .motiva-wb-grid-tiles {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-        @media (min-width: 768px) {
-            .motiva-wb-grid-tiles {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
-            }
-        }
-        @media (min-width: 1280px) {
-            .motiva-wb-grid-tiles {
-                grid-template-columns: repeat(6, minmax(0, 1fr));
+            .motiva-wb-grid-tiles > .motiva-wb-tile {
+                flex: 1 1 200px;
             }
         }
         .motiva-wb-primary-btn {

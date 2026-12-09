@@ -785,21 +785,19 @@ class ExecutiveDashboardTest extends TestCase
             ->assertSee('Rp 175.000')
             ->assertDontSee('Rp 550.000');
 
-        // 2. Division Head: tampil Klaim Lembur (SPKL) & menghormati filter Area B = Rp 375.000
+        // 2. Division Head: tidak menampilkan Klaim Lembur (SPKL), digantikan oleh Rekap Biaya Lembur & akses cepat Persetujuan Rekap Lembur
         $divHead = User::factory()->create(['name' => 'DivHead Test']);
         $divHead->assignRole('Division Head');
         $this->actingAs($divHead);
 
         Livewire::test(ExecutiveOverviewWidget::class)
             ->assertSuccessful()
-            ->assertSee('Klaim Lembur (SPKL)')
-            ->assertSee('Rp 550.000');
+            ->assertDontSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rekap Biaya Lembur');
 
-        Livewire::test(ExecutiveOverviewWidget::class, ['filters' => ['work_area_id' => $areaB->id]])
+        Livewire::test(\App\Filament\Admin\Widgets\DashboardWelcomeBannerWidget::class)
             ->assertSuccessful()
-            ->assertSee('Klaim Lembur (SPKL)')
-            ->assertSee('Rp 375.000')
-            ->assertDontSee('Rp 550.000');
+            ->assertSee('Persetujuan Rekap Lembur');
 
         // 3. Manager Area A: otomatis terkunci ke Area A = Rp 175.000
         $mgrPos = Position::create(['code' => 'MGR-OT', 'name' => 'Manager', 'level' => 1]);
@@ -818,9 +816,8 @@ class ExecutiveDashboardTest extends TestCase
 
         Livewire::test(ExecutiveOverviewWidget::class)
             ->assertSuccessful()
-            ->assertSee('Klaim Lembur (SPKL)')
-            ->assertSee('Rp 175.000')
-            ->assertDontSee('Rp 550.000');
+            ->assertDontSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rekap Biaya Lembur');
 
         // 4. Supervisor Area B: otomatis terkunci ke Area B = Rp 375.000
         $spvPos = Position::create(['code' => 'SPV-OT', 'name' => 'Supervisor', 'level' => 2]);
@@ -842,5 +839,39 @@ class ExecutiveDashboardTest extends TestCase
             ->assertSee('Klaim Lembur (SPKL)')
             ->assertSee('Rp 375.000')
             ->assertDontSee('Rp 550.000');
+
+        // 5. HR Area A: melihat "Klaim Lembur Saya" (hanya miliknya sendiri) beserta grafik sparkline
+        $hrUser = User::factory()->create(['name' => 'HR Area A']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'organization_id' => $this->org->id,
+            'user_id' => $hrUser->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $spvPos->id,
+            'work_area_id' => $areaA->id,
+            'name' => 'HR Area A',
+            'identity_number' => 'HR-AREA-A',
+        ]);
+        \App\Models\OvertimeOrder::create([
+            'employee_id' => $hrEmp->id,
+            'satuan_kerja' => 'Operasional',
+            'command_date' => now()->format('Y-m-d'),
+            'overtime_date' => now()->format('Y-m-d'),
+            'planned_hours' => 3,
+            'actual_hours' => 3,
+            'work_description' => 'Lembur HR sendiri',
+            'overtime_pay' => 125000,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+        ]);
+        $this->actingAs($hrUser);
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur Saya')
+            ->assertDontSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 125.000')
+            ->assertDontSee('Rp 175.000');
     }
 }

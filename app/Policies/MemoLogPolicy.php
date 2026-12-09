@@ -8,16 +8,16 @@ use App\Models\User;
 class MemoLogPolicy
 {
     /**
-     * Log Memo hanya boleh diakses oleh Manajer dan Superadmin.
+     * Log Memo hanya boleh diakses oleh Superadmin.
      */
     public function viewAny(User $user): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function view(User $user, MemoLog $memoLog): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function create(User $user): bool

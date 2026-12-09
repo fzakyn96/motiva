@@ -61,13 +61,17 @@ class RoleMenuAccessControlTest extends TestCase
 
     public function test_manager_and_supervisor_cannot_access_generic_memo_and_sppd_menus_but_can_access_approvals(): void
     {
-        // 1. Manager check (cannot create/access Dokumen -> Memo; only Persetujuan Memo & Log Memo)
+        // 1. Manager check (cannot create/access Dokumen -> Memo or Log Memo; only Persetujuan Memo)
         $this->actingAs($this->managerUser);
         $this->assertFalse(MemoResource::shouldRegisterNavigation(), 'Manager must NOT see Dokumen -> Memo menu');
         $this->assertFalse(MemoResource::canViewAny(), 'Manager must NOT access Dokumen -> Memo list');
         $this->assertFalse(MemoResource::canCreate(), 'Manager must NOT create Memo');
-        $this->assertTrue(MemoLogResource::shouldRegisterNavigation(), 'Manager MUST see Log Memo menu');
-        $this->assertTrue(MemoLogResource::canViewAny(), 'Manager MUST access Log Memo');
+        $this->assertFalse(MemoLogResource::shouldRegisterNavigation(), 'Manager must NOT see Log Memo menu');
+        $this->assertFalse(MemoLogResource::canViewAny(), 'Manager must NOT access Log Memo');
+        $this->assertFalse(SppdLogResource::shouldRegisterNavigation(), 'Manager must NOT see Log SPPD menu');
+        $this->assertFalse(SppdLogResource::canViewAny(), 'Manager must NOT access Log SPPD');
+        $this->assertFalse(SppdCostLogResource::shouldRegisterNavigation(), 'Manager must NOT see Log Biaya SPPD menu');
+        $this->assertFalse(SppdCostLogResource::canViewAny(), 'Manager must NOT access Log Biaya SPPD');
         $this->assertFalse(SppdResource::shouldRegisterNavigation(), 'Manager should not see SPPD menu');
         $this->assertFalse(SppdResource::canViewAny(), 'Manager should not view generic SPPD list');
         $this->assertTrue(MemoApprovalResource::canViewAny(), 'Manager can access Persetujuan Memo');
@@ -115,10 +119,14 @@ class RoleMenuAccessControlTest extends TestCase
         $this->assertFalse(\App\Filament\Admin\Resources\TransportAccommodationApprovalResource::canViewAny(), 'HR must NOT access Persetujuan Rekap Tiket');
         $this->assertFalse(\App\Filament\Admin\Resources\OfficialTravelApprovalResource::canViewAny(), 'HR must NOT access Persetujuan Rekap Perjalanan Dinas');
 
-        // 5. Superadmin check (Superadmin CAN access Log Memo)
+        // 5. Superadmin check (ONLY Superadmin CAN access Log Memo, Log SPPD, Log Biaya SPPD)
         $this->actingAs($this->superadminUser);
         $this->assertTrue(MemoLogResource::shouldRegisterNavigation(), 'Superadmin MUST see Log Memo menu');
         $this->assertTrue(MemoLogResource::canViewAny(), 'Superadmin MUST access Log Memo');
+        $this->assertTrue(SppdLogResource::shouldRegisterNavigation(), 'Superadmin MUST see Log SPPD menu');
+        $this->assertTrue(SppdLogResource::canViewAny(), 'Superadmin MUST access Log SPPD');
+        $this->assertTrue(SppdCostLogResource::shouldRegisterNavigation(), 'Superadmin MUST see Log Biaya SPPD menu');
+        $this->assertTrue(SppdCostLogResource::canViewAny(), 'Superadmin MUST access Log Biaya SPPD');
     }
 
     public function test_user_management_is_only_accessible_by_hr_and_superadmin(): void

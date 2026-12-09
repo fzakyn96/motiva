@@ -107,7 +107,7 @@ class OvertimeApprovalResource extends Resource
                         ->badge()
                         ->color('info')
                         ->grow(false)
-                        ->state(fn (ApprovalRequest $record): string => str_contains((string) $record->policy?->model_type, ':report') ? 'Bagian B: Pertanggungjawaban' : 'Bagian A: Perintah Lembur'),
+                        ->state(fn (ApprovalRequest $record): string => str_contains((string) $record->policy?->model_type, ':report') ? 'Pertanggungjawaban Lembur' : 'Perintah Lembur'),
                     Tables\Columns\TextColumn::make('status')
                         ->label('Status')
                         ->badge()

@@ -9,12 +9,12 @@ class SppdCostLogPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function view(User $user, SppdCostLog $sppdCostLog): bool
     {
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public function create(User $user): bool

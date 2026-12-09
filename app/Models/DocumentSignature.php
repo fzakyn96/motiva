@@ -74,8 +74,8 @@ class DocumentSignature extends Model
         return match ($this->role_type) {
             'division_head' => 'Pejabat Penyetuju (Division Head)',
             'manager' => 'Pejabat Pemeriksa / Penyetuju (Manajer)',
-            'command_manager' => 'Pejabat yang Memerintahkan — Bagian A (Manajer)',
-            'report_manager' => 'Pejabat yang Memerintahkan — Bagian B (Manajer)',
+            'command_manager' => 'Pejabat yang Memerintahkan — Perintah Lembur (Manajer)',
+            'report_manager' => 'Pejabat yang Memerintahkan — Pertanggungjawaban (Manajer)',
             'supervisor' => 'Pemeriksa (Supervisor)',
             'requester' => match ($this->document_type) {
                 TransportAccommodationRecap::class, OfficialTravelRecap::class => 'Pejabat Penyusun (Business Division Head)',

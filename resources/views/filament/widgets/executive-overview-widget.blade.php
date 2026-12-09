@@ -7,21 +7,25 @@
 
     <style>
         .motiva-kpi-grid {
-            display: grid;
-            grid-template-columns: repeat(1, minmax(0, 1fr));
+            display: flex;
+            flex-wrap: wrap;
             gap: 0.875rem;
         }
+        .motiva-kpi-grid > .motiva-kpi-card {
+            flex: 1 1 100%;
+            min-width: 0;
+        }
         @media (min-width: 640px) {
-            .motiva-kpi-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
+            .motiva-kpi-grid > .motiva-kpi-card {
+                flex: 1 1 240px;
             }
         }
         @media (min-width: 1024px) {
-            .motiva-kpi-grid.cols-3 {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
+            .motiva-kpi-grid.cols-3 > .motiva-kpi-card {
+                flex: 1 1 250px;
             }
-            .motiva-kpi-grid.cols-4 {
-                grid-template-columns: repeat(4, minmax(0, 1fr));
+            .motiva-kpi-grid.cols-4 > .motiva-kpi-card {
+                flex: 1 1 220px;
             }
         }
         .motiva-kpi-card {

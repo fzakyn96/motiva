@@ -26,7 +26,7 @@ class SppdLogResource extends Resource
     public static function getNavigationBadge(): ?string
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'Manager'])) {
+        if (! $user || ! $user->hasRole('Superadmin')) {
             return null;
         }
 
@@ -52,7 +52,7 @@ class SppdLogResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public static function canViewAny(): bool
@@ -62,7 +62,7 @@ class SppdLogResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public static function canView(Model $record): bool
@@ -72,7 +72,7 @@ class SppdLogResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'Manager']);
+        return $user->hasRole('Superadmin');
     }
 
     public static function canCreate(): bool

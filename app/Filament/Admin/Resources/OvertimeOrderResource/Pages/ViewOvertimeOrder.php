@@ -75,8 +75,8 @@ class ViewOvertimeOrder extends ViewRecord
                         ->label('Catatan (Opsional)')
                         ->rows(2),
                 ])
-                ->modalHeading('Setujui Surat Perintah Kerja Lembur (Bagian A)')
-                ->modalDescription('Nomor SPKL akan diterbitkan otomatis dan tanda tangan digital Anda dibubuhkan pada Bagian A.')
+                ->modalHeading('Setujui Surat Perintah Kerja Lembur')
+                ->modalDescription('Nomor SPKL akan diterbitkan otomatis dan tanda tangan digital Anda akan dibubuhkan.')
                 ->modalSubmitActionLabel('Ya, Setujui & Tandatangani')
                 ->visible(function (): bool {
                     /** @var OvertimeOrder $record */

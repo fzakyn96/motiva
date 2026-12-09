@@ -733,8 +733,13 @@ class DomainMemoTest extends TestCase
         $this->assertFalse(\App\Filament\Admin\Resources\SppdLogResource::canViewAny());
         $this->assertFalse(\App\Filament\Admin\Resources\SppdCostLogResource::canViewAny());
 
-        // 5. Manajer dan Superadmin boleh mengakses ke-3 halaman Log dan melihat data audit trail
+        // 5. Manajer tidak boleh mengakses halaman Log; hanya Superadmin yang boleh mengakses ke-3 halaman Log dan melihat data audit trail
         $this->actingAs($managerUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\MemoLogResource::canViewAny());
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdLogResource::canViewAny());
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdCostLogResource::canViewAny());
+
+        $this->actingAs($superadminUser);
         $this->assertTrue(\App\Filament\Admin\Resources\MemoLogResource::canViewAny());
         $this->assertTrue(\App\Filament\Admin\Resources\SppdLogResource::canViewAny());
         $this->assertTrue(\App\Filament\Admin\Resources\SppdCostLogResource::canViewAny());
@@ -751,9 +756,6 @@ class DomainMemoTest extends TestCase
         \Livewire\Livewire::test(\App\Filament\Admin\Resources\SppdCostLogResource\Pages\ManageSppdCostLogs::class)
             ->assertSuccessful()
             ->assertSee($expectedSppdNumber);
-
-        $this->actingAs($superadminUser);
-        $this->assertTrue(\App\Filament\Admin\Resources\MemoLogResource::canViewAny());
     }
 
     public function test_document_numbers_are_only_generated_after_manager_approval_and_displayed_in_pdf(): void

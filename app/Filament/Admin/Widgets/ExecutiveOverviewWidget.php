@@ -50,9 +50,11 @@ class ExecutiveOverviewWidget extends Widget
         $isBusinessDivisionHead = (bool) $employee?->isBusinessDivisionHead();
         $isAllAccess = ! $user || $user->hasRole(['Superadmin', 'Admin', 'Division Head']) || $isBusinessDivisionHead || ($user->hasRole('HR') && ! $employee?->work_area_id);
         $isHrOrAdmin = $user && $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        $isHrOnly = $user && $user->hasRole('HR') && ! $user->hasAnyRole(['Superadmin', 'Admin']);
         $isDivisionHeadOnly = (($user?->hasRole('Division Head') ?? false) || $isBusinessDivisionHead) && ! $user?->hasAnyRole(['Superadmin', 'Admin', 'HR']);
         $isSupervisorOnly = $user?->hasRole('Supervisor') && ! $user->hasAnyRole(['Manager', 'Division Head', 'Superadmin', 'Admin', 'HR']);
         $isManager = $user?->hasRole('Manager') ?? false;
+        $isManagerOnly = $isManager && ! $user?->hasAnyRole(['Superadmin', 'Admin', 'HR']);
 
         // 1. Pending Approvals
         $pendingMemo = ApprovalRequest::where('document_type', Memo::class)->where('status', 'pending');
@@ -142,16 +144,16 @@ class ExecutiveOverviewWidget extends Widget
         $cntPendingSppdCost = $pendingSppdCost->count();
         $cntPendingTransport = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($pendingTransport, $user);
         $cntPendingTravel = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($pendingTravel, $user);
-        $cntPendingRecap = $cntPendingTransport + $cntPendingTravel;
         $cntPendingOvertime = OvertimeApprovalResource::canViewAny()
             ? OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count()
             : 0;
-        if (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()) {
-            $cntPendingOvertime += \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
+        $cntPendingOvertimeRecap = \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()
+            ? \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
                 \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery(),
                 $user
-            );
-        }
+            )
+            : 0;
+        $cntPendingRecap = $cntPendingTransport + $cntPendingTravel + $cntPendingOvertimeRecap;
 
         $totalPending = match (true) {
             $isSupervisorOnly => $cntPendingSppd,
@@ -215,16 +217,28 @@ class ExecutiveOverviewWidget extends Widget
         $totalTravelCount = $travelQuery->count();
 
         // 5. Lembur (SPKL) & Rekap Bulanan Lembur
-        $overtimeQuery = ($user && $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Division Head', 'Manager', 'Supervisor']))
-            ? OvertimeOrderResource::getEloquentQuery()
-            : OvertimeOrder::query()->whereRaw('1 = 0');
-        if ($filterWorkAreaId) {
-            $overtimeQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $filterWorkAreaId));
+        if ($isHrOnly) {
+            $myOvertimeQuery = $employee
+                ? OvertimeOrder::query()->where('employee_id', $employee->id)
+                : OvertimeOrder::query()->whereRaw('1 = 0');
+            $this->applyPeriodFilter($myOvertimeQuery, 'overtime_date', $scope);
+            $approvedOvertimeCount = (clone $myOvertimeQuery)->where('status', 'approved')->count();
+            $activeOvertimeCount = (clone $myOvertimeQuery)->whereIn('status', ['draft', 'command_pending', 'command_approved', 'report_pending'])->count();
+            $totalOvertimePay = (float) (clone $myOvertimeQuery)->where('status', 'approved')->sum('overtime_pay');
+            $overtimeApprovedQuery = (clone $myOvertimeQuery)->where('status', 'approved');
+        } else {
+            $overtimeQuery = ($user && $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Division Head', 'Manager', 'Supervisor']))
+                ? OvertimeOrderResource::getEloquentQuery()
+                : OvertimeOrder::query()->whereRaw('1 = 0');
+            if ($filterWorkAreaId) {
+                $overtimeQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $filterWorkAreaId));
+            }
+            $this->applyPeriodFilter($overtimeQuery, 'overtime_date', $scope);
+            $approvedOvertimeCount = (clone $overtimeQuery)->where('status', 'approved')->count();
+            $activeOvertimeCount = (clone $overtimeQuery)->whereIn('status', ['command_pending', 'command_approved', 'report_pending'])->count();
+            $totalOvertimePay = (float) (clone $overtimeQuery)->where('status', 'approved')->sum('overtime_pay');
+            $overtimeApprovedQuery = (clone $overtimeQuery)->where('status', 'approved');
         }
-        $this->applyPeriodFilter($overtimeQuery, 'overtime_date', $scope);
-        $approvedOvertimeCount = (clone $overtimeQuery)->where('status', 'approved')->count();
-        $activeOvertimeCount = (clone $overtimeQuery)->whereIn('status', ['command_pending', 'command_approved', 'report_pending'])->count();
-        $totalOvertimePay = (float) (clone $overtimeQuery)->where('status', 'approved')->sum('overtime_pay');
 
         $overtimeRecapQuery = OvertimeRecapResource::canViewAny()
             ? OvertimeRecapResource::getEloquentQuery()
@@ -244,6 +258,8 @@ class ExecutiveOverviewWidget extends Widget
         $approvalUrl = match (true) {
             $isSupervisorOnly && SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
             $isDivisionHeadOnly && $cntPendingTransport > 0 && TransportAccommodationApprovalResource::canViewAny() => TransportAccommodationApprovalResource::getUrl('index'),
+            $isDivisionHeadOnly && $cntPendingTravel > 0 && OfficialTravelApprovalResource::canViewAny() => OfficialTravelApprovalResource::getUrl('index'),
+            $isDivisionHeadOnly && $cntPendingOvertimeRecap > 0 && \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny() => \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getUrl('index'),
             $isDivisionHeadOnly && OfficialTravelApprovalResource::canViewAny() => OfficialTravelApprovalResource::getUrl('index'),
             $cntPendingMemo > 0 && MemoApprovalResource::canViewAny() => MemoApprovalResource::getUrl('index'),
             $cntPendingSppd > 0 && SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
@@ -251,6 +267,7 @@ class ExecutiveOverviewWidget extends Widget
             $cntPendingOvertime > 0 && OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
             $cntPendingTransport > 0 && TransportAccommodationApprovalResource::canViewAny() => TransportAccommodationApprovalResource::getUrl('index'),
             $cntPendingTravel > 0 && OfficialTravelApprovalResource::canViewAny() => OfficialTravelApprovalResource::getUrl('index'),
+            $cntPendingOvertimeRecap > 0 && \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny() => \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getUrl('index'),
             $isHrOrAdmin && MemoApprovalResource::canViewAny() => MemoApprovalResource::getUrl('index'),
             OvertimeApprovalResource::canViewAny() => OvertimeApprovalResource::getUrl('index'),
             SppdApprovalResource::canViewAny() => SppdApprovalResource::getUrl('index'),
@@ -288,9 +305,13 @@ class ExecutiveOverviewWidget extends Widget
             default => null,
         };
 
-        $overtimeRecapUrl = OvertimeRecapResource::canViewAny()
-            ? OvertimeRecapResource::getUrl('index')
-            : null;
+        $overtimeRecapUrl = $isSupervisorOnly
+            ? null
+            : ($isHrOrAdmin && OvertimeRecapResource::canViewAny()
+                ? OvertimeRecapResource::getUrl('index')
+                : (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()
+                    ? \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getUrl('index')
+                    : (OvertimeRecapResource::canViewAny() ? OvertimeRecapResource::getUrl('index') : null)));
 
         $pendingParts = array_values(array_filter([
             $cntPendingMemo > 0 ? "{$cntPendingMemo} Memo" : null,
@@ -306,13 +327,13 @@ class ExecutiveOverviewWidget extends Widget
                 ? implode(' • ', array_filter([
                     $cntPendingTransport > 0 ? "{$cntPendingTransport} Tiket" : null,
                     $cntPendingTravel > 0 ? "{$cntPendingTravel} Dinas" : null,
+                    $cntPendingOvertimeRecap > 0 ? "{$cntPendingOvertimeRecap} Lembur" : null,
                 ]))
                 : 'Semua disetujui',
             default => ! empty($pendingParts) ? implode(' • ', $pendingParts) : 'Semua sudah ditinjau',
         };
 
         $sppdApprovedQuery = (clone $sppdQuery)->where('status', 'approved');
-        $overtimeApprovedQuery = (clone $overtimeQuery)->where('status', 'approved');
 
         $sparkApproval = $this->buildSparklineFromCounts($scope, [
             $cntPendingMemo,
@@ -348,9 +369,11 @@ class ExecutiveOverviewWidget extends Widget
         $costBadge = ($uncalculatedSppdCount > 0 && $costUrl) ? "{$uncalculatedSppdCount} Belum Hitung" : null;
 
         $overtimeSub = "{$approvedOvertimeCount} SPKL disetujui";
-        $overtimeBadge = $cntPendingOvertime > 0
-            ? "{$cntPendingOvertime} Antrean"
-            : ($activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null);
+        $overtimeBadge = $isHrOnly
+            ? ($activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null)
+            : ($cntPendingOvertime > 0
+                ? "{$cntPendingOvertime} Antrean"
+                : ($activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null));
 
         $transportSub = "{$totalTransportCount} dokumen";
         $transportBadge = $cntPendingTransport > 0 ? "{$cntPendingTransport} Pending" : null;
@@ -359,13 +382,13 @@ class ExecutiveOverviewWidget extends Widget
         $travelBadge = $cntPendingTravel > 0 ? "{$cntPendingTravel} Pending" : null;
 
         $overtimeCard = [
-            'label' => 'Klaim Lembur (SPKL)',
+            'label' => $isHrOnly ? 'Klaim Lembur Saya' : 'Klaim Lembur (SPKL)',
             'value' => 'Rp ' . number_format(round($totalOvertimePay, 0), 0, ',', '.'),
             'sub' => $overtimeSub,
             'badge' => $overtimeBadge,
             'badgeTone' => 'amber',
             'icon' => 'heroicon-o-clock',
-            'tone' => $cntPendingOvertime > 0 ? 'amber' : 'indigo',
+            'tone' => ($isHrOnly ? $activeOvertimeCount > 0 : $cntPendingOvertime > 0) ? 'amber' : 'indigo',
             'url' => $overtimeUrl,
             'spark' => $sparkOvertime,
         ];
@@ -391,7 +414,6 @@ class ExecutiveOverviewWidget extends Widget
         if ($isDivisionHeadOnly) {
             return [
                 $approvalCard,
-                $overtimeCard,
                 [
                     'label' => 'Rekap Tiket & Akomodasi',
                     'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
@@ -415,19 +437,20 @@ class ExecutiveOverviewWidget extends Widget
                     'spark' => $sparkTravel,
                 ],
                 [
-                    'label' => 'Rekap Bulanan Lembur',
+                    'label' => 'Rekap Biaya Lembur',
                     'value' => 'Rp ' . number_format($totalOvertimeRecapAmount, 0, ',', '.'),
                     'sub' => "{$totalOvertimeRecapCount} rekap bulanan",
-                    'badge' => null,
+                    'badge' => $cntPendingOvertimeRecap > 0 ? "{$cntPendingOvertimeRecap} Menunggu" : null,
+                    'badgeTone' => 'amber',
                     'icon' => 'heroicon-o-calculator',
-                    'tone' => 'indigo',
+                    'tone' => $cntPendingOvertimeRecap > 0 ? 'amber' : 'indigo',
                     'url' => $overtimeRecapUrl,
                     'spark' => $sparkOvertimeRecap,
                 ],
             ];
         }
 
-        return [
+        return array_values(array_filter([
             $approvalCard,
             [
                 'label' => 'Perjalanan Dinas (SPPD)',
@@ -451,7 +474,7 @@ class ExecutiveOverviewWidget extends Widget
                 'url' => $costUrl,
                 'spark' => $sparkCost,
             ],
-            $overtimeCard,
+            $isManagerOnly ? null : $overtimeCard,
             [
                 'label' => 'Rekap Tiket & Akomodasi',
                 'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
@@ -474,7 +497,18 @@ class ExecutiveOverviewWidget extends Widget
                 'url' => $travelUrl,
                 'spark' => $sparkTravel,
             ],
-        ];
+            [
+                'label' => 'Rekap Biaya Lembur',
+                'value' => 'Rp ' . number_format($totalOvertimeRecapAmount, 0, ',', '.'),
+                'sub' => "{$totalOvertimeRecapCount} rekap bulanan",
+                'badge' => $cntPendingOvertimeRecap > 0 ? "{$cntPendingOvertimeRecap} Menunggu" : null,
+                'badgeTone' => 'amber',
+                'icon' => 'heroicon-o-calculator',
+                'tone' => $cntPendingOvertimeRecap > 0 ? 'amber' : 'indigo',
+                'url' => $overtimeRecapUrl,
+                'spark' => $sparkOvertimeRecap,
+            ],
+        ]));
     }
 
     /**

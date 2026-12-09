@@ -124,12 +124,13 @@ class DashboardWelcomeBannerWidget extends Widget
             $pendingTransportRecap = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($qTransport, $user);
             $pendingTravelRecap = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending($qTravel, $user);
 
+            $pendingOvertimeRecap = 0;
             if (OvertimeApprovalResource::canViewAny()) {
                 $pendingOvertime = OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count();
             }
 
             if (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()) {
-                $pendingOvertime += \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
+                $pendingOvertimeRecap = \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
                     \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery(),
                     $user
                 );
@@ -143,6 +144,7 @@ class DashboardWelcomeBannerWidget extends Widget
                 $uncalculatedSppdCost = $uncalculatedQuery->count();
             }
         } elseif ($employee) {
+            $pendingOvertimeRecap = 0;
             $draftSppdForStaff = Sppd::where('employee_id', $employee->id)->where('status', 'draft')->count();
             $pendingSppdCostForStaff = SppdCost::whereHas('sppd', fn (Builder $q) => $q->where('employee_id', $employee->id))
                 ->where('status', 'pending')
@@ -150,6 +152,8 @@ class DashboardWelcomeBannerWidget extends Widget
             $awaitingOvertimeReportForStaff = OvertimeOrder::where('employee_id', $employee->id)
                 ->where('status', 'command_approved')
                 ->count();
+        } else {
+            $pendingOvertimeRecap = 0;
         }
 
         return [
@@ -169,7 +173,8 @@ class DashboardWelcomeBannerWidget extends Widget
             'pendingSppdCost' => $pendingSppdCost,
             'pendingTransportRecap' => $pendingTransportRecap,
             'pendingTravelRecap' => $pendingTravelRecap,
-            'pendingRecap' => $pendingTransportRecap + $pendingTravelRecap,
+            'pendingOvertimeRecap' => $pendingOvertimeRecap,
+            'pendingRecap' => $pendingTransportRecap + $pendingTravelRecap + $pendingOvertimeRecap,
             'pendingOvertime' => $pendingOvertime,
             'uncalculatedSppdCost' => $uncalculatedSppdCost,
             'draftSppdForStaff' => $draftSppdForStaff,

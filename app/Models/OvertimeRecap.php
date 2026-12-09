@@ -142,8 +142,6 @@ class OvertimeRecap extends Model
             $this->update(['status' => 'pending']);
         }
 
-        app(\App\Services\Approval\ApprovalNotificationService::class)->notifyPendingApprovers($request);
-
         return $request;
     }
 

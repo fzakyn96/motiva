@@ -193,22 +193,27 @@ class Employee extends Model
             }
         } elseif ($doc instanceof TransportAccommodationRecap || $doc instanceof OfficialTravelRecap) {
             $areaIds = BusinessTrip::resolveInvolvedWorkAreaIdsForRecap($doc);
+        } elseif ($doc instanceof OvertimeOrder) {
+            $doc->loadMissing('employee');
+            if ($doc->employee?->work_area_id) {
+                $areaIds[] = strtolower((string) $doc->employee->work_area_id);
+            }
         } elseif ($doc instanceof OvertimeRecap) {
             $doc->loadMissing('items.employee');
             $areaIds = $doc->items
                 ->map(fn ($item) => $item->employee?->work_area_id)
                 ->filter()
-                ->map(fn ($id) => (int) $id)
+                ->map(fn ($id) => strtolower((string) $id))
                 ->unique()
                 ->values()
                 ->all();
         }
 
         if (empty($areaIds) && $request->requester?->work_area_id) {
-            $areaIds[] = (string) $request->requester->work_area_id;
+            $areaIds[] = strtolower((string) $request->requester->work_area_id);
         }
 
-        $areaIds = array_values(array_unique(array_filter($areaIds)));
+        $areaIds = array_values(array_unique(array_filter(array_map(fn ($id) => strtolower((string) $id), $areaIds))));
 
         if (empty($areaIds)) {
             return true;
@@ -217,14 +222,14 @@ class Employee extends Model
         if (\Illuminate\Support\Facades\Schema::hasTable('work_areas')) {
             $managedAreaIds = WorkArea::where('coordinator_employee_id', $this->id)
                 ->pluck('id')
-                ->map(fn ($id) => (int) $id)
+                ->map(fn ($id) => strtolower((string) $id))
                 ->all();
             if (! empty(array_intersect($managedAreaIds, $areaIds))) {
                 return true;
             }
         }
 
-        return in_array((string) $this->work_area_id, $areaIds, true);
+        return in_array(strtolower((string) $this->work_area_id), $areaIds, true);
     }
 
     public function manager()

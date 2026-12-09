@@ -14,7 +14,7 @@ class ExecutivePipelineChartWidget extends ChartWidget
     use AppliesDashboardFilters;
 
     protected static ?string $heading = 'Pipeline Penyelesaian Perjalanan Dinas & Lembur';
-    protected static ?string $description = 'Distribusi progres dokumen Memo, SPPD, Biaya SPPD, SPKL Perintah (Bag. A), dan SPKL Selesai (Bag. B)';
+    protected static ?string $description = 'Distribusi progres dokumen Memo, SPPD, Biaya SPPD, SPKL Perintah, dan SPKL Selesai';
     protected static ?int $sort = 4;
 
     protected int | string | array $columnSpan = [

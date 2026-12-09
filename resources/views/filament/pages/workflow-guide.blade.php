@@ -215,7 +215,7 @@
 
                 <div class="wf-node wf-node-primary">
                     <div class="wf-node-head">
-                        <span class="wf-node-title">1. Buat Perintah Lembur (Bagian A)</span>
+                        <span class="wf-node-title">1. Buat Perintah Lembur</span>
                     </div>
                     <p class="wf-node-desc">Pilih Pegawai, Satuan Kerja, Tanggal, Status Shift/Non-Shift, &amp; Uraian Tugas. Klasifikasi <code>N</code> / <code>L</code> otomatis (5 hari kerja + Google Calendar).</p>
                 </div>
@@ -250,7 +250,7 @@
                     <div class="wf-node-head">
                         <span class="wf-node-title">2. Persetujuan Perintah oleh Manajer</span>
                     </div>
-                    <p class="wf-node-desc">Manajer menyetujui &amp; TTD QR Bagian A → Terbit Nomor SPKL otomatis + Email notifikasi ke pegawai.</p>
+                    <p class="wf-node-desc">Manajer menyetujui &amp; TTD QR Perintah Lembur → Terbit Nomor SPKL otomatis + Email notifikasi ke pegawai.</p>
                 </div>
 
                 <div class="wf-arrow">
@@ -259,7 +259,7 @@
 
                 <div class="wf-node wf-node-warning">
                     <div class="wf-node-head">
-                        <span class="wf-node-title">3. Pertanggungjawaban Pegawai (Bagian B)</span>
+                        <span class="wf-node-title">3. Pertanggungjawaban Pegawai</span>
                     </div>
                     <p class="wf-node-desc">Pegawai mengisi jam mulai/selesai &amp; hasil kerja + TTD QR. Sistem menghitung durasi, koefisien (5 hari kerja), &amp; upah lembur <code>MAX(75%×(UD+TP)/173, UD/173)</code>.</p>
                 </div>
@@ -270,9 +270,9 @@
 
                 <div class="wf-node wf-node-success">
                     <div class="wf-node-head">
-                        <span class="wf-node-title">4. Pengesahan Akhir Manajer (Bagian B)</span>
+                        <span class="wf-node-title">4. Pengesahan Akhir Manajer</span>
                     </div>
-                    <p class="wf-node-desc">Manajer mengesahkan &amp; TTD QR Bagian B → SPKL selesai &amp; siap cetak PDF FS-05.</p>
+                    <p class="wf-node-desc">Manajer mengesahkan &amp; TTD QR Pertanggungjawaban → SPKL selesai &amp; siap cetak PDF FS-05.</p>
                 </div>
 
                 <div class="wf-arrow">
@@ -304,12 +304,12 @@
                         <tr>
                             <td><strong>Staff / Pegawai</strong></td>
                             <td>Melihat SPPD yang ditugaskan; melihat &amp; menyetujui/TTD QR Biaya SPPD miliknya.</td>
-                            <td>Mengisi &amp; TTD QR Pertanggungjawaban Lembur (Bagian B) serta mencetak PDF SPKL miliknya.</td>
+                            <td>Mengisi &amp; TTD QR Pertanggungjawaban Lembur serta mencetak PDF SPKL miliknya.</td>
                         </tr>
                         <tr>
                             <td><strong>Supervisor (SPV)</strong></td>
                             <td>Menyetujui &amp; TTD QR SPPD tim sebelum diteruskan ke Manajer.</td>
-                            <td>Dapat membuat/mengajukan SPKL (Bagian A) jika diaktifkan di Pengaturan Lembur.</td>
+                            <td>Dapat membuat/mengajukan SPKL jika diaktifkan di Pengaturan Lembur.</td>
                         </tr>
                         <tr>
                             <td><strong>HR (Human Resources)</strong></td>
@@ -319,7 +319,7 @@
                         <tr>
                             <td><strong>Manajer</strong></td>
                             <td>Menyetujui &amp; TTD QR Memo, SPPD, dan Biaya SPPD sesuai area kerjanya.</td>
-                            <td>Pejabat yang memerintahkan: menyetujui &amp; TTD QR Bagian A (Perintah) dan Bagian B (Pertanggungjawaban).</td>
+                            <td>Pejabat yang memerintahkan: menyetujui &amp; TTD QR Perintah dan Pertanggungjawaban Lembur.</td>
                         </tr>
                         <tr>
                             <td><strong>Division Head</strong></td>

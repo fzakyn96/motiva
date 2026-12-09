@@ -49,7 +49,7 @@ class OvertimeSetting extends Model
     public static function current(): self
     {
         return static::firstOrCreate([], [
-            'allowed_creator_roles' => ['HR', 'Manager', 'Supervisor'],
+            'allowed_creator_roles' => ['HR'],
             'fs_number' => '05',
             'revision_number' => '01',
             'max_daily_hours_weekday' => 4.00,
