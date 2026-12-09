@@ -21,17 +21,32 @@ class SppdCostResource extends Resource
 
     protected static ?string $navigationIcon = 'heroicon-o-calculator';
     protected static ?string $navigationGroup = 'Keuangan';
-    protected static ?string $navigationLabel = 'Biaya SPPD';
+    protected static ?string $navigationLabel = 'Biaya Perjalanan Dinas';
     protected static ?string $slug = 'sppd-costs';
-    protected static ?string $modelLabel = 'Perhitungan Biaya SPPD';
-    protected static ?string $pluralModelLabel = 'Perhitungan Biaya SPPD';
+    protected static ?string $modelLabel = 'Perhitungan Biaya Perjalanan Dinas';
+    protected static ?string $pluralModelLabel = 'Perhitungan Biaya Perjalanan Dinas';
     protected static ?int $navigationSort = 2;
 
     public static function canViewAny(): bool
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if (! $user) return false;
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Staff']);
+        if (! $user) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Staff'])) {
+            return true;
+        }
+
+        $employeeId = $user->employee?->id;
+        if (! $employeeId) {
+            return false;
+        }
+
+        return Sppd::where('employee_id', $employeeId)
+            ->where('status', 'approved')
+            ->whereHas('cost')
+            ->exists();
     }
 
     public static function canView(Model $record): bool
@@ -47,7 +62,7 @@ class SppdCostResource extends Resource
 
         return $record instanceof Sppd
             && $record->employee_id
-            && (int) $record->employee_id === (int) $user->employee?->id;
+            && (string) $record->employee_id === (string) $user->employee?->id;
     }
 
     public static function getNavigationBadge(): ?string
@@ -75,6 +90,10 @@ class SppdCostResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
+        if ($record instanceof Sppd && $record->cost && in_array($record->cost->status, ['pending', 'approved'], true)) {
+            return false;
+        }
+
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         if (! $user) return false;
         if (! $user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
@@ -83,7 +102,7 @@ class SppdCostResource extends Resource
         if ($user->hasRole('HR') && ! $user->hasAnyRole(['Superadmin', 'Admin'])) {
             $areaId = $user->employee?->work_area_id;
             if ($areaId && $record instanceof Sppd && $record->employee?->work_area_id) {
-                return (int) $areaId === (int) $record->employee->work_area_id;
+                return (string) $areaId === (string) $record->employee->work_area_id;
             }
         }
 
@@ -112,7 +131,7 @@ class SppdCostResource extends Resource
         }
 
         if ($user && ! $user->hasAnyRole(['Superadmin', 'Admin']) && $user->employee?->work_area_id) {
-            $areaId = (int) $user->employee->work_area_id;
+            $areaId = (string) $user->employee->work_area_id;
             $query->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $areaId));
         }
 
@@ -122,52 +141,56 @@ class SppdCostResource extends Resource
     public static function calculateAllTotals(Forms\Set $set, Forms\Get $get): void
     {
         // 1. Transport
-        $tTerminal = (float) ($get('transport_terminal_qty') ?: 0) * (float) ($get('transport_terminal_rate') ?: 0);
+        $tTerminal = (int) round((float) ($get('transport_terminal_qty') ?: 0) * (float) ($get('transport_terminal_rate') ?: 0));
         $set('transport_terminal_total', $tTerminal);
 
-        $tTicket = (float) ($get('transport_ticket_qty') ?: 0) * (float) ($get('transport_ticket_rate') ?: 0);
+        $tTicket = (int) round((float) ($get('transport_ticket_qty') ?: 0) * (float) ($get('transport_ticket_rate') ?: 0));
         $set('transport_ticket_total', $tTicket);
 
-        $tLocal = (float) ($get('transport_local_qty') ?: 0) * (float) ($get('transport_local_rate') ?: 0);
+        $tLocal = (int) round((float) ($get('transport_local_qty') ?: 0) * (float) ($get('transport_local_rate') ?: 0));
         $set('transport_local_total', $tLocal);
 
         $subtotalTransport = $tTerminal + $tTicket + $tLocal;
         $set('subtotal_transport', $subtotalTransport);
 
         // 2. Jenis Biaya (Harian)
-        $tHotel = (float) ($get('hotel_qty') ?: 0) * (float) ($get('hotel_rate') ?: 0);
+        $tHotel = (int) round((float) ($get('hotel_qty') ?: 0) * (float) ($get('hotel_rate') ?: 0));
         $set('hotel_total', $tHotel);
 
-        $tMeal = (float) ($get('meal_qty') ?: 0) * (float) ($get('meal_rate') ?: 0);
+        $tMeal = (int) round((float) ($get('meal_qty') ?: 0) * (float) ($get('meal_rate') ?: 0));
         $set('meal_total', $tMeal);
 
-        $tMealReimburse = (float) ($get('meal_reimbursement_qty') ?: 0) * (float) ($get('meal_reimbursement_rate') ?: 0);
+        $tMealReimburse = (int) round((float) ($get('meal_reimbursement_qty') ?: 0) * (float) ($get('meal_reimbursement_rate') ?: 0));
         $set('meal_reimbursement_total', $tMealReimburse);
 
-        $tTransit = (float) ($get('local_transit_qty') ?: 0) * (float) ($get('local_transit_rate') ?: 0);
+        $tTransit = (int) round((float) ($get('local_transit_qty') ?: 0) * (float) ($get('local_transit_rate') ?: 0));
         $set('local_transit_total', $tTransit);
 
-        $tPocket = (float) ($get('pocket_money_qty') ?: 0) * (float) ($get('pocket_money_rate') ?: 0);
+        $tPocket = (int) round((float) ($get('pocket_money_qty') ?: 0) * (float) ($get('pocket_money_rate') ?: 0));
         $set('pocket_money_total', $tPocket);
 
-        $overseas = (float) ($get('overseas_daily_allowance') ?: 0) +
+        $overseas = (int) round(
+            (float) ($get('overseas_daily_allowance') ?: 0) +
             (float) ($get('overseas_hotel_meal') ?: 0) +
             (float) ($get('overseas_transport') ?: 0) +
             (float) ($get('overseas_pocket_money') ?: 0) +
-            (float) ($get('overseas_monthly_allowance') ?: 0);
+            (float) ($get('overseas_monthly_allowance') ?: 0)
+        );
 
         $subtotalPerDiem = $tHotel + $tMeal + $tMealReimburse + $tTransit + $tPocket + $overseas;
         $set('subtotal_per_diem', $subtotalPerDiem);
 
         // 3. Biaya Lain
-        $subtotalOther = (float) ($get('other_airport_tax') ?: 0) +
+        $subtotalOther = (int) round(
+            (float) ($get('other_airport_tax') ?: 0) +
             (float) ($get('other_laundry') ?: 0) +
             (float) ($get('other_equipment') ?: 0) +
             (float) ($get('other_book_paper') ?: 0) +
             (float) ($get('other_assessor') ?: 0) +
             (float) ($get('other_car_rental') ?: 0) +
             (float) ($get('other_baggage') ?: 0) +
-            (float) ($get('other_toll_fuel_parking') ?: 0);
+            (float) ($get('other_toll_fuel_parking') ?: 0)
+        );
         $set('subtotal_other', $subtotalOther);
 
         // Grand Total
@@ -239,7 +262,7 @@ class SppdCostResource extends Resource
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('transport_terminal_qty')
-                                        ->label('a. Terminal / Bandara (Qty)')
+                                        ->label('Terminal / Bandara (Qty)')
                                         ->suffix('Kali')
                                         ->numeric()
                                         ->default(2)
@@ -248,22 +271,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('transport_terminal_rate')
                                         ->label('Tarif Satuan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(100000)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('transport_terminal_total')
                                         ->label('Subtotal Terminal / Bandara')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('transport_terminal'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('transport_ticket_qty')
-                                        ->label('b. Sarana Transportasi Utama (Qty)')
+                                        ->label('Sarana Transportasi Utama (Qty)')
                                         ->suffix('Tiket')
                                         ->numeric()
                                         ->default(0)
@@ -272,22 +296,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('transport_ticket_rate')
                                         ->label('Tarif Tiket / Biaya')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(0)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('transport_ticket_total')
                                         ->label('Subtotal Sarana Transportasi')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('transport_ticket'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('transport_local_qty')
-                                        ->label('c. Transport di Tempat Tujuan (Qty)')
+                                        ->label('Transport di Tempat Tujuan (Qty)')
                                         ->suffix('Kali')
                                         ->numeric()
                                         ->default(0)
@@ -296,17 +321,18 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('transport_local_rate')
                                         ->label('Tarif Satuan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(0)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('transport_local_total')
                                         ->label('Subtotal di Tempat Tujuan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('transport_local'),
                         ])
                         ->columns(1),
 
@@ -314,7 +340,7 @@ class SppdCostResource extends Resource
                         ->label('Jumlah Jenis Biaya Transportasi')
                         ->prefixIcon('heroicon-m-calculator')
                         ->numeric()
-                        ->prefix('Rp')
+                        ->prefix('Rp')->integer()
                         ->disabled()
                         ->dehydrated()
                         ->extraAttributes(['class' => 'font-bold']),
@@ -332,7 +358,7 @@ class SppdCostResource extends Resource
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('hotel_qty')
-                                        ->label('a.1 Hotel / Penginapan')
+                                        ->label('Hotel / Penginapan')
                                         ->suffix('Malam')
                                         ->numeric()
                                         ->default(0)
@@ -341,22 +367,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('hotel_rate')
                                         ->label('Tarif Hotel per Malam')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(0)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('hotel_total')
                                         ->label('Subtotal Hotel')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('hotel'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('meal_qty')
-                                        ->label('a.2 Uang Makan')
+                                        ->label('Uang Makan')
                                         ->suffix('Hari')
                                         ->numeric()
                                         ->default(1)
@@ -365,22 +392,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('meal_rate')
                                         ->label('Tarif Uang Makan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(145000)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('meal_total')
                                         ->label('Subtotal Uang Makan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('meal'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('meal_reimbursement_qty')
-                                        ->label('a.3 Penggantian Makan (Kuitansi)')
+                                        ->label('Penggantian Makan (Kuitansi)')
                                         ->suffix('Kali')
                                         ->numeric()
                                         ->default(0)
@@ -389,22 +417,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('meal_reimbursement_rate')
                                         ->label('Tarif Penggantian')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(0)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('meal_reimbursement_total')
                                         ->label('Subtotal Penggantian Makan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('meal_reimbursement'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('local_transit_qty')
-                                        ->label('a.4 Uang Angkutan Setempat')
+                                        ->label('Uang Angkutan Setempat')
                                         ->suffix('Kali')
                                         ->numeric()
                                         ->default(1)
@@ -413,22 +442,23 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('local_transit_rate')
                                         ->label('Tarif Angkutan')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(75000)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('local_transit_total')
                                         ->label('Subtotal Angkutan Setempat')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('local_transit'),
 
                             Forms\Components\Grid::make(['default' => 1, 'md' => 3])
                                 ->schema([
                                     Forms\Components\TextInput::make('pocket_money_qty')
-                                        ->label('a.5 Uang Saku / Lumpsum')
+                                        ->label('Uang Saku / Lumpsum')
                                         ->suffix('Hari')
                                         ->numeric()
                                         ->default(1)
@@ -437,17 +467,18 @@ class SppdCostResource extends Resource
                                     Forms\Components\TextInput::make('pocket_money_rate')
                                         ->label('Tarif Uang Saku')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->default(120000)
                                         ->live(onBlur: true)
                                         ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
                                     Forms\Components\TextInput::make('pocket_money_total')
                                         ->label('Subtotal Uang Saku')
                                         ->numeric()
-                                        ->prefix('Rp')
+                                        ->prefix('Rp')->integer()
                                         ->disabled()
                                         ->dehydrated(),
                                 ]),
+                            static::componentEvidenceUpload('pocket_money'),
                         ])
                         ->columns(1),
 
@@ -456,26 +487,41 @@ class SppdCostResource extends Resource
                         ->iconColor('warning')
                         ->description('Isi bagian ini hanya untuk penugasan perjalanan dinas luar negeri.')
                         ->schema([
-                            Forms\Components\TextInput::make('overseas_daily_allowance')
-                                ->label('b. Daily Allowance LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('overseas_hotel_meal')
-                                ->label('c.1 Penginapan & Makan LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('overseas_transport')
-                                ->label('c.2 Transport Lokal LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('overseas_pocket_money')
-                                ->label('c.3 Uang Saku LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('overseas_monthly_allowance')
-                                ->label('d. Monthly Allowance LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('overseas_daily_allowance')
+                                    ->label('Daily Allowance LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('overseas_daily_allowance'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('overseas_hotel_meal')
+                                    ->label('Penginapan & Makan LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('overseas_hotel_meal'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('overseas_transport')
+                                    ->label('Transport Lokal LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('overseas_transport'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('overseas_pocket_money')
+                                    ->label('Uang Saku LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('overseas_pocket_money'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('overseas_monthly_allowance')
+                                    ->label('Monthly Allowance LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('overseas_monthly_allowance'),
+                            ]),
                         ])
                         ->columns(['default' => 1, 'md' => 2])
                         ->collapsed(),
@@ -484,7 +530,7 @@ class SppdCostResource extends Resource
                         ->label('Jumlah Jenis Biaya Harian')
                         ->prefixIcon('heroicon-m-calculator')
                         ->numeric()
-                        ->prefix('Rp')
+                        ->prefix('Rp')->integer()
                         ->disabled()
                         ->dehydrated()
                         ->extraAttributes(['class' => 'font-bold']),
@@ -499,38 +545,62 @@ class SppdCostResource extends Resource
                 ->schema([
                     Forms\Components\Fieldset::make('Rincian Komponen Biaya Lain')
                         ->schema([
-                            Forms\Components\TextInput::make('other_airport_tax')
-                                ->label('a. Airport Tax')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_laundry')
-                                ->label('b. Cuci Pakaian (Laundry)')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_equipment')
-                                ->label('c. Tunjangan Perlengkapan LN')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_book_paper')
-                                ->label('d. Uang Buku & Karya Tulis')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_assessor')
-                                ->label('e. Jamuan untuk Tim Assesor')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_car_rental')
-                                ->label('f. Sewa Mobil')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_baggage')
-                                ->label('g. Over Baggage')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
-                            Forms\Components\TextInput::make('other_toll_fuel_parking')
-                                ->label('h. Tol, BBM dan Parkir')
-                                ->numeric()->prefix('Rp')->default(0)->live(onBlur: true)
-                                ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_airport_tax')
+                                    ->label('Airport Tax')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_airport_tax'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_laundry')
+                                    ->label('Cuci Pakaian (Laundry)')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_laundry'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_equipment')
+                                    ->label('Tunjangan Perlengkapan LN')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_equipment'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_book_paper')
+                                    ->label('Uang Buku & Karya Tulis')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_book_paper'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_assessor')
+                                    ->label('Jamuan untuk Tim Assesor')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_assessor'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_car_rental')
+                                    ->label('Sewa Mobil')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_car_rental'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_baggage')
+                                    ->label('Over Baggage')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_baggage'),
+                            ]),
+                            Forms\Components\Group::make([
+                                Forms\Components\TextInput::make('other_toll_fuel_parking')
+                                    ->label('Tol, BBM dan Parkir')
+                                    ->numeric()->prefix('Rp')->integer()->default(0)->live(onBlur: true)
+                                    ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::calculateAllTotals($set, $get)),
+                                static::componentEvidenceUpload('other_toll_fuel_parking'),
+                            ]),
                         ])
                         ->columns(['default' => 1, 'md' => 2]),
 
@@ -538,7 +608,7 @@ class SppdCostResource extends Resource
                         ->label('Jumlah Biaya Lain-Lain')
                         ->prefixIcon('heroicon-m-calculator')
                         ->numeric()
-                        ->prefix('Rp')
+                        ->prefix('Rp')->integer()
                         ->disabled()
                         ->dehydrated()
                         ->extraAttributes(['class' => 'font-bold']),
@@ -554,7 +624,7 @@ class SppdCostResource extends Resource
                         ->label('Total Biaya')
                         ->prefixIcon('heroicon-m-banknotes')
                         ->numeric()
-                        ->prefix('Rp')
+                        ->prefix('Rp')->integer()
                         ->disabled()
                         ->dehydrated()
                         ->required()
@@ -563,71 +633,18 @@ class SppdCostResource extends Resource
                         ->label('Catatan Tambahan')
                         ->placeholder('Tambahkan catatan atau keterangan khusus perhitungan ini...')
                         ->rows(3),
-                    Forms\Components\Radio::make('evidence_upload_mode')
-                        ->label('Metode Upload Evidence Biaya SPPD')
-                        ->options([
-                            'combined' => 'Upload Masal / Gabungan (1 file gabungan atau banyak file sekaligus)',
-                            'per_category' => 'Upload Tiap Kategori Evidence yang Ada (Transport, Harian/Hotel, Lain-Lain)',
-                        ])
-                        ->default('combined')
-                        ->dehydrated(false)
-                        ->live()
-                        ->helperText('Pilih "Upload Masal / Gabungan" jika ingin mengunggah seluruh bukti sekaligus, atau pilih "Upload Tiap Kategori" untuk mengunggah bukti terpisah sesuai komponen biaya yang terisi.')
-                        ->columnSpanFull(),
-                    static::evidenceUpload(
-                        'general_evidence',
-                        'Bukti / Evidence Gabungan Biaya SPPD (Foto atau PDF)',
-                        'sppd-cost-evidences/general',
-                        'total_cost',
-                        'Bukti / evidence Biaya SPPD (foto/PDF) wajib diunggah jika total biaya lebih dari Rp 0.'
-                    )
-                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'combined')
-                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'combined' && (float) ($get('total_cost') ?? 0) > 0)
-                        ->columnSpanFull(),
-                    static::evidenceUpload(
-                        'transport_evidence',
-                        'Bukti / Evidence Biaya Transport (Foto atau PDF)',
-                        'sppd-cost-evidences/transport',
-                        'subtotal_transport',
-                        'Bukti / evidence Biaya Transport wajib diunggah karena nominal transport lebih dari Rp 0.'
-                    )
-                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_transport') ?? 0) > 0)
-                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_transport') ?? 0) > 0)
-                        ->columnSpanFull(),
-                    static::evidenceUpload(
-                        'per_diem_evidence',
-                        'Bukti / Evidence Biaya Harian / Hotel / Makan (Foto atau PDF)',
-                        'sppd-cost-evidences/per-diem',
-                        'subtotal_per_diem',
-                        'Bukti / evidence Biaya Harian / Hotel wajib diunggah karena nominal biaya harian lebih dari Rp 0.'
-                    )
-                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_per_diem') ?? 0) > 0)
-                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_per_diem') ?? 0) > 0)
-                        ->columnSpanFull(),
-                    static::evidenceUpload(
-                        'other_evidence',
-                        'Bukti / Evidence Biaya Lain-Lain (Foto atau PDF)',
-                        'sppd-cost-evidences/other',
-                        'subtotal_other',
-                        'Bukti / evidence Biaya Lain-Lain wajib diunggah karena nominal biaya lain-lain lebih dari Rp 0.'
-                    )
-                        ->visible(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_other') ?? 0) > 0)
-                        ->required(fn (Forms\Get $get): bool => ($get('evidence_upload_mode') ?? 'combined') === 'per_category' && (float) ($get('subtotal_other') ?? 0) > 0)
-                        ->columnSpanFull(),
                 ])
                 ->columns(['default' => 1, 'md' => 2]),
         ];
     }
 
-    protected static function evidenceUpload(
-        string $field,
-        string $label,
-        string $directory,
-        string $amountField,
-        string $requiredMessage
-    ): Forms\Components\FileUpload {
-        return Forms\Components\FileUpload::make($field)
-            ->label($label)
+    protected static function componentEvidenceUpload(string $componentKey): Forms\Components\FileUpload
+    {
+        $meta = SppdCost::evidenceComponents()[$componentKey];
+        $directory = $meta['directory'];
+
+        return Forms\Components\FileUpload::make("component_evidences.{$componentKey}")
+            ->label("Evidence {$meta['label']} (Foto / PDF)")
             ->multiple()
             ->reorderable()
             ->appendFiles()
@@ -644,11 +661,7 @@ class SppdCostResource extends Resource
             ->maxSize(5120)
             ->openable()
             ->downloadable()
-            ->helperText('Bisa langsung pilih banyak file sekaligus (JPG/JPEG/PNG/PDF, maks. 5 MB per file) tanpa harus digabung terlebih dahulu. Wajib diisi apabila nominal > Rp 0.')
-            ->required(fn (Forms\Get $get): bool => (float) ($get($amountField) ?? 0) > 0)
-            ->validationMessages([
-                'required' => $requiredMessage,
-            ]);
+            ->helperText('Unggah foto atau PDF (JPG/JPEG/PNG/WEBP/PDF, maks. 5 MB per file).');
     }
 
     public static function form(Form $form): Form
@@ -696,7 +709,7 @@ class SppdCostResource extends Resource
                                 'approved' => 'Disetujui Manajer',
                                 'pending' => 'Menunggu Manajer',
                                 'rejected' => 'Ditolak',
-                                default => 'Draf',
+                                default => 'Draf (Belum Diajukan)',
                             };
                         })
                         ->color(function (Sppd $record): string {
@@ -806,12 +819,53 @@ class SppdCostResource extends Resource
                     ->query(fn (Builder $query, array $data) => ! empty($data['value']) ? $query->whereHas('cost', fn ($q) => $q->where('base_type', $data['value'])) : $query),
             ])
             ->actions([
+                Tables\Actions\Action::make('submit')
+                    ->label('Ajukan')
+                    ->icon('heroicon-o-paper-airplane')
+                    ->button()
+                    ->size('sm')
+                    ->color('success')
+                    ->visible(fn (Sppd $record): bool => $record->cost !== null
+                        && in_array($record->cost->status, ['draft', 'rejected'], true)
+                        && static::canEdit($record))
+                    ->requiresConfirmation()
+                    ->modalHeading('Ajukan Biaya SPPD untuk Persetujuan')
+                    ->modalDescription(function (Sppd $record): string {
+                        $empName = $record->employee?->name ?? 'Pegawai';
+                        $total = 'Rp ' . number_format((float) ($record->cost?->grand_total ?: $record->cost?->total_cost ?: 0), 0, ',', '.');
+
+                        return "Anda akan mengajukan rincian Biaya SPPD atas nama {$empName} sebesar {$total}. Setelah diajukan, rincian biaya tidak dapat diubah lagi dan notifikasi persetujuan akan dikirim ke Manajer serta pegawai yang ditugaskan.";
+                    })
+                    ->modalSubmitActionLabel('Ya, Ajukan')
+                    ->action(function (Sppd $record): void {
+                        if (! $record->cost || ! in_array($record->cost->status, ['draft', 'rejected'], true)) {
+                            \Filament\Notifications\Notification::make()
+                                ->title('Pengajuan Tidak Valid')
+                                ->body('Biaya SPPD belum dirinci atau sudah diajukan sebelumnya.')
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
+
+                        $requesterEmployee = (\Filament\Facades\Filament::auth()->user() ?? auth()->user())?->employee;
+                        $record->cost->ensureApprovalRequestExists($requesterEmployee);
+
+                        $empName = $record->employee?->name ?? 'Pegawai';
+                        $total = 'Rp ' . number_format((float) ($record->cost->grand_total ?: $record->cost->total_cost ?: 0), 0, ',', '.');
+
+                        \Filament\Notifications\Notification::make()
+                            ->title('Biaya SPPD Berhasil Diajukan')
+                            ->body("Rincian biaya SPPD {$empName} ({$total}) telah diajukan ke Manajer dan pegawai yang ditugaskan.")
+                            ->success()
+                            ->send();
+                    }),
                 Tables\Actions\Action::make('view_detail')
                     ->label('Lihat')
                     ->icon('heroicon-o-eye')
                     ->button()
                     ->size('sm')
-                    ->color('primary')
+                    ->color('gray')
                     ->visible(fn (Sppd $record): bool => $record->cost !== null)
                     ->url(fn (Sppd $record): string => static::getUrl('view', ['record' => $record])),
                 Tables\Actions\Action::make('employee_sign_cost')
@@ -853,11 +907,11 @@ class SppdCostResource extends Resource
                     ->visible(fn (Sppd $record): bool => $record->cost !== null && static::canEdit($record))
                     ->url(fn (Sppd $record) => static::getUrl('calculate', ['record' => $record])),
                 Tables\Actions\Action::make('bulk_memo_calculate')
-                    ->label('Bulk per Memo')
+                    ->label('Masal (Per No Memo)')
                     ->icon('heroicon-o-squares-plus')
                     ->button()
                     ->size('sm')
-                    ->color('success')
+                    ->color(\Filament\Support\Colors\Color::Indigo)
                     ->tooltip('Isi rincian biaya & evidence sekaligus untuk peserta dalam Nomor Memo yang sama')
                     ->visible(function (Sppd $record): bool {
                         if (! static::canEdit($record) || ! $record->business_trip_id) {
@@ -882,7 +936,93 @@ class SppdCostResource extends Resource
                     ->url(fn (Sppd $record) => route('sppd-costs.print', $record->cost))
                     ->openUrlInNewTab(),
             ])
-            ->bulkActions([]);
+            ->bulkActions([
+                Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('bulk_submit')
+                        ->label('Ajukan Terpilih')
+                        ->icon('heroicon-o-paper-airplane')
+                        ->color('success')
+                        ->deselectRecordsAfterCompletion()
+                        ->requiresConfirmation()
+                        ->modalHeading('Ajukan Biaya SPPD Terpilih untuk Persetujuan')
+                        ->modalDescription('Pastikan seluruh rincian biaya SPPD yang dipilih sudah dihitung dan sesuai. Setelah diajukan, rincian biaya tidak dapat diubah lagi dan akan dikirim ke Manajer serta pegawai yang ditugaskan.')
+                        ->modalSubmitActionLabel('Ya, Ajukan Terpilih')
+                        ->visible(function (): bool {
+                            $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
+
+                            return $user?->hasAnyRole(['HR', 'Admin', 'Superadmin']) ?? false;
+                        })
+                        ->action(function (\Illuminate\Support\Collection $records, Tables\Actions\BulkAction $action): void {
+                            $uncalculatedNames = [];
+                            $invalidStatusNames = [];
+                            $unauthorizedNames = [];
+                            $eligibleSppds = [];
+
+                            foreach ($records as $sppd) {
+                                if (! $sppd instanceof Sppd) {
+                                    continue;
+                                }
+
+                                $label = $sppd->employee?->name ?? ('SPPD #' . $sppd->id);
+
+                                if (! $sppd->cost) {
+                                    $uncalculatedNames[] = $label;
+                                    continue;
+                                }
+
+                                if (! in_array($sppd->cost->status, ['draft', 'rejected'], true)) {
+                                    $statusLabel = $sppd->cost->status === 'approved' ? 'Disetujui Manajer' : 'Menunggu Manajer';
+                                    $invalidStatusNames[] = "{$label} ({$statusLabel})";
+                                    continue;
+                                }
+
+                                if (! static::canEdit($sppd)) {
+                                    $unauthorizedNames[] = $label;
+                                    continue;
+                                }
+
+                                $eligibleSppds[] = $sppd;
+                            }
+
+                            if (! empty($uncalculatedNames) || ! empty($invalidStatusNames) || ! empty($unauthorizedNames)) {
+                                $messages = [];
+                                if (! empty($uncalculatedNames)) {
+                                    $messages[] = 'Biaya SPPD belum dihitung: ' . implode(', ', $uncalculatedNames) . '.';
+                                }
+                                if (! empty($invalidStatusNames)) {
+                                    $messages[] = 'Biaya SPPD sudah diajukan/disetujui: ' . implode(', ', $invalidStatusNames) . '.';
+                                }
+                                if (! empty($unauthorizedNames)) {
+                                    $messages[] = 'Tidak memiliki akses pengajuan untuk: ' . implode(', ', $unauthorizedNames) . '.';
+                                }
+
+                                \Filament\Notifications\Notification::make()
+                                    ->title('Pengajuan Massal Dibatalkan')
+                                    ->body(implode(' ', $messages) . ' Silakan lengkapi rincian biaya atau hapus centang pada data tersebut.')
+                                    ->danger()
+                                    ->send();
+
+                                $action->halt();
+
+                                return;
+                            }
+
+                            $requesterEmployee = (\Filament\Facades\Filament::auth()->user() ?? auth()->user())?->employee;
+                            $submitted = 0;
+
+                            foreach ($eligibleSppds as $sppd) {
+                                $sppd->cost->ensureApprovalRequestExists($requesterEmployee);
+                                $submitted++;
+                            }
+
+                            \Filament\Notifications\Notification::make()
+                                ->title('Pengajuan Massal Biaya SPPD Berhasil')
+                                ->body("{$submitted} rincian Biaya SPPD berhasil diajukan ke Manajer dan pegawai yang ditugaskan.")
+                                ->success()
+                                ->send();
+                        }),
+                ]),
+            ]);
     }
 
     public static function infolist(Infolist $infolist): Infolist

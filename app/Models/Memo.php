@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class Memo extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'nomor_memo', 'department_id', 'creator_employee_id', 'to_recipient', 
         'title', 'content', 'date', 'status', 
@@ -94,12 +98,8 @@ class Memo extends Model
         $user = $user ?? auth()->user();
         $trimmedReason = trim((string) $reason);
 
-        if ($this->status === 'approved' && $trimmedReason === '') {
-            throw new \InvalidArgumentException('Alasan penghapusan wajib diisi untuk menghapus Memo yang sudah disetujui.');
-        }
-
         if ($trimmedReason === '') {
-            $trimmedReason = 'Penghapusan dokumen Memo (Status: ' . ($this->status ?: 'draft') . ')';
+            throw new \InvalidArgumentException('Alasan penghapusan memo wajib diisi.');
         }
 
         \App\Services\Audit\DocumentAuditLogger::$suppressDeleteLogs = true;

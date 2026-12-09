@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('reimbursement_settings', function (Blueprint $table) {
-            $table->id();
+            $table->uuid('id')->primary();
             $table->decimal('transport_service_fee_percent', 5, 2)->default(0);
             $table->decimal('transport_manfee_percent', 5, 2)->default(5.00);
             $table->decimal('travel_manfee_percent', 5, 2)->default(6.00);
@@ -17,9 +17,9 @@ return new class extends Migration
         });
 
         Schema::create('transport_accommodation_recaps', function (Blueprint $table) {
-            $table->id();
+            $table->uuid('id')->primary();
             $table->string('recap_number')->nullable();
-            $table->foreignId('department_id')->nullable()->constrained('departments')->nullOnDelete();
+            $table->foreignUuid('department_id')->nullable()->constrained('departments')->nullOnDelete();
             $table->string('work_name')->default('Management Enterprise System Infrastructure Information (MESI)');
             $table->string('period_label');
             $table->string('period_month', 50);
@@ -35,16 +35,16 @@ return new class extends Migration
             $table->string('checked_by_position')->nullable();
             $table->string('approved_by_name')->nullable();
             $table->string('approved_by_position')->nullable();
-            $table->foreignId('creator_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignUuid('creator_id')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
         });
 
         Schema::create('transport_accommodation_recap_items', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('transport_accommodation_recap_id')
+            $table->uuid('id')->primary();
+            $table->foreignUuid('transport_accommodation_recap_id')
                 ->constrained('transport_accommodation_recaps')
                 ->cascadeOnDelete();
-            $table->foreignId('sppd_id')->nullable()->constrained('sppds')->noActionOnDelete();
+            $table->foreignUuid('sppd_id')->nullable()->constrained('sppds')->noActionOnDelete();
             $table->text('description');
             $table->decimal('amount', 15, 2)->default(0);
             $table->decimal('service_fee', 15, 2)->default(0);
@@ -55,9 +55,9 @@ return new class extends Migration
         });
 
         Schema::create('official_travel_recaps', function (Blueprint $table) {
-            $table->id();
+            $table->uuid('id')->primary();
             $table->string('recap_number')->nullable();
-            $table->foreignId('department_id')->nullable()->constrained('departments')->nullOnDelete();
+            $table->foreignUuid('department_id')->nullable()->constrained('departments')->nullOnDelete();
             $table->string('work_name')->default('Management Enterprise System Infrastructure Information (MESI)');
             $table->string('period_label');
             $table->string('period_month', 50);
@@ -70,17 +70,17 @@ return new class extends Migration
             $table->json('checked_by_list')->nullable();
             $table->string('approved_by_name')->nullable();
             $table->string('approved_by_position')->nullable();
-            $table->foreignId('creator_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignUuid('creator_id')->nullable()->constrained('users')->nullOnDelete();
             $table->timestamps();
         });
 
         Schema::create('official_travel_recap_items', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('official_travel_recap_id')
+            $table->uuid('id')->primary();
+            $table->foreignUuid('official_travel_recap_id')
                 ->constrained('official_travel_recaps')
                 ->cascadeOnDelete();
-            $table->foreignId('sppd_id')->nullable()->constrained('sppds')->noActionOnDelete();
-            $table->foreignId('sppd_cost_id')->nullable()->constrained('sppd_costs')->noActionOnDelete();
+            $table->foreignUuid('sppd_id')->nullable()->constrained('sppds')->noActionOnDelete();
+            $table->foreignUuid('sppd_cost_id')->nullable()->constrained('sppd_costs')->noActionOnDelete();
             $table->text('description');
             $table->decimal('amount', 15, 2)->default(0);
             $table->integer('sort_order')->default(0);

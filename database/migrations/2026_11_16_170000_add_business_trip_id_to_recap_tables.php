@@ -9,11 +9,11 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('transport_accommodation_recaps', function (Blueprint $table) {
-            $table->foreignId('business_trip_id')->nullable()->after('department_id')->constrained('business_trips')->nullOnDelete();
+            $table->foreignUuid('business_trip_id')->nullable()->after('department_id')->constrained('business_trips')->nullOnDelete();
         });
 
         Schema::table('official_travel_recaps', function (Blueprint $table) {
-            $table->foreignId('business_trip_id')->nullable()->after('department_id')->constrained('business_trips')->nullOnDelete();
+            $table->foreignUuid('business_trip_id')->nullable()->after('department_id')->constrained('business_trips')->nullOnDelete();
         });
     }
 

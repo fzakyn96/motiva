@@ -5,21 +5,28 @@ namespace App\Services\Approval;
 use App\Filament\Admin\Resources\MemoApprovalResource;
 use App\Filament\Admin\Resources\MemoResource;
 use App\Filament\Admin\Resources\OfficialTravelApprovalResource;
+use App\Filament\Admin\Resources\OvertimeRecapApprovalResource;
 use App\Filament\Admin\Resources\SppdApprovalResource;
 use App\Filament\Admin\Resources\SppdCostApprovalResource;
+use App\Filament\Admin\Resources\SppdCostResource;
+use App\Filament\Admin\Resources\SppdResource;
 use App\Filament\Admin\Resources\TransportAccommodationApprovalResource;
 use App\Models\ApprovalRequest;
 use App\Models\Employee;
 use App\Models\Memo;
 use App\Models\OfficialTravelRecap;
 use App\Models\OvertimeOrder;
+use App\Models\OvertimeRecap;
 use App\Models\Reimbursement;
 use App\Models\Sppd;
 use App\Models\SppdCost;
+use App\Models\SppdLog;
 use App\Models\TransportAccommodationRecap;
 use App\Models\User;
 use App\Notifications\ApprovalStatusNotification;
 use App\Services\Approval\Resolvers\BusinessDivisionHeadAuthorityResolver;
+use App\Services\Approval\Resolvers\ManagerAuthorityResolver;
+use App\Services\Approval\Resolvers\SupervisorAuthorityResolver;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
@@ -38,13 +45,9 @@ class ApprovalNotificationService
                 return;
             }
 
-            // Do not send email notifications to Contract Manager / Business Division Head (BDH)
-            if ($currentStep->policyStep?->resolver_class === BusinessDivisionHeadAuthorityResolver::class) {
-                return;
-            }
-
-            [$typeLabel, $title, $actionUrl, $details] = $this->resolveDocumentSummary($request, 'submitted');
-            $requesterName = $request->requester?->name ?? 'Pemohon';
+            $stepOrder = $currentStep->policyStep?->step_order ? (int) $currentStep->policyStep->step_order : null;
+            $stepResolverClass = $currentStep->policyStep?->resolver_class;
+            $requesterName = $this->resolvePendingRequesterName($request, $stepOrder);
             $resolver = new ApprovalResolver();
 
             $candidates = Employee::with('user')
@@ -54,7 +57,7 @@ class ApprovalNotificationService
             $notifiedUserIds = [];
 
             foreach ($candidates as $employee) {
-                if ($employee->isBusinessDivisionHead() || $employee->isContractManager()) {
+                if ($employee->isContractManager()) {
                     continue;
                 }
 
@@ -75,11 +78,18 @@ class ApprovalNotificationService
                 // Ringkas menjadi 1 email per Memo untuk SPPD & Biaya SPPD pada business_trip_id yang sama
                 $tripId = $this->resolveBusinessTripId($request);
                 if ($tripId !== null) {
-                    $dedupKey = "notif:memo-group:{$request->document_type}:trip:{$tripId}:user:{$user->id}:submitted";
+                    $dedupKey = "notif:memo-group:{$request->document_type}:trip:{$tripId}:step:{$stepOrder}:user:{$user->id}:submitted";
                     if (! Cache::add($dedupKey, true, now()->addSeconds(15))) {
                         continue;
                     }
                 }
+
+                [$typeLabel, $title, $actionUrl, $details] = $this->resolveDocumentSummary(
+                    $request,
+                    'submitted',
+                    $employee,
+                    $stepResolverClass
+                );
 
                 $notifiedUserIds[] = $user->id;
                 $user->notify(new ApprovalStatusNotification(
@@ -91,6 +101,43 @@ class ApprovalNotificationService
                     actionUrl: $actionUrl,
                     details: $details,
                 ));
+            }
+
+            // Jika Biaya SPPD diajukan, kirim juga notifikasi email ke pegawai yang ditugaskan untuk menyetujui biaya SPPD
+            $doc = $request->document;
+            if ($doc instanceof SppdCost) {
+                $doc->loadMissing('sppd.employee.user', 'sppd.businessTrip.memo');
+                $assignedEmployee = $doc->sppd?->employee;
+                $assignedUser = $assignedEmployee?->user;
+
+                if ($assignedEmployee && ! $this->hasEmployeeApprovedSppdCost($doc) && ! $assignedEmployee->isBusinessDivisionHead() && ! $assignedEmployee->isContractManager() && $this->isNotifiableUser($assignedUser, $notifiedUserIds)) {
+                    $baseUrl = rtrim((string) config('app.url'), '/');
+                    $costViewUrl = $this->safeResourceUrl(
+                        fn () => SppdCostResource::getUrl('view', ['record' => $doc->sppd_id], panel: 'admin'),
+                        $baseUrl . '/admin/sppd-costs'
+                    );
+                    $memo = $doc->sppd?->businessTrip?->memo;
+                    $sppd = $doc->sppd;
+                    $dateRange = ($sppd?->departure_date && $sppd?->return_date)
+                        ? $sppd->departure_date->format('d/m/Y') . ' s.d. ' . $sppd->return_date->format('d/m/Y')
+                        : null;
+
+                    $notifiedUserIds[] = $assignedUser->id;
+                    $assignedUser->notify(new ApprovalStatusNotification(
+                        event: 'cost_approval_requested',
+                        documentTypeLabel: 'Biaya SPPD',
+                        documentTitle: (string) ($sppd?->sppd_number ?? ''),
+                        requesterName: $requesterName,
+                        notes: null,
+                        actionUrl: $costViewUrl,
+                        details: array_filter([
+                            'Agenda' => $memo?->agenda ?: ($memo?->title ?: $sppd?->businessTrip?->activity_name),
+                            'Tujuan Perjalanan' => $sppd?->destination_location,
+                            'Jadwal Perjalanan' => $dateRange,
+                            'Total Biaya' => 'Rp ' . number_format((float) ($doc->grand_total ?: $doc->total_cost ?: 0), 0, ',', '.'),
+                        ]),
+                    ));
+                }
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to queue approval pending notification: ' . $e->getMessage(), [
@@ -106,14 +153,71 @@ class ApprovalNotificationService
     {
         try {
             [$typeLabel, $title, $actionUrl, $details] = $this->resolveDocumentSummary($request, $event);
+            $doc = $request->document;
+            $baseUrl = rtrim((string) config('app.url'), '/');
+
+            if ($doc instanceof Sppd && $event === 'approved') {
+                $doc->loadMissing('businessTrip.memo.creator.user', 'employee');
+                $memoCreatorUser = $doc->businessTrip?->memo?->creator?->user;
+                $submitLogUser = SppdLog::with('deletedByUser.employee')
+                    ->where('sppd_id', $doc->id)
+                    ->where('action', 'submitted')
+                    ->latest('id')
+                    ->first()
+                    ?->deletedByUser;
+
+                $recipientUser = $memoCreatorUser ?? $submitLogUser ?? $request->requester?->user;
+                $recipientName = $doc->businessTrip?->memo?->creator?->name
+                    ?? ($submitLogUser?->employee?->name ?? $submitLogUser?->name)
+                    ?? ($request->requester?->name ?? 'Pemohon');
+                $sppdCostUrl = $this->safeResourceUrl(fn () => SppdCostResource::getUrl('index', panel: 'admin'), $baseUrl . '/admin/sppd-costs');
+                $sppdReviewUrl = $this->safeResourceUrl(fn () => SppdResource::getUrl('review', ['record' => $doc], panel: 'admin'), $baseUrl . '/admin/sppds');
+
+                $sppdAgenda = $doc->assignment_purpose ?: ($doc->businessTrip?->memo?->agenda ?: ($doc->businessTrip?->memo?->title ?: $doc->businessTrip?->activity_name));
+
+                $notifiedUserIds = [];
+                if ($this->isNotifiableUser($recipientUser, $notifiedUserIds)) {
+                    $notifiedUserIds[] = $recipientUser->id;
+                    $recipientUser->notify(new ApprovalStatusNotification(
+                        event: 'approved',
+                        documentTypeLabel: 'SPPD',
+                        documentTitle: (string) ($doc->sppd_number ?? ''),
+                        requesterName: $recipientName,
+                        notes: $notes,
+                        actionUrl: $sppdReviewUrl,
+                        details: array_filter([
+                            'Agenda' => $sppdAgenda,
+                            'Nama Pegawai' => $doc->employee?->name,
+                            'Tujuan Perjalanan' => $doc->destination_location,
+                            'Jadwal Perjalanan' => ($doc->departure_date && $doc->return_date)
+                                ? $doc->departure_date->format('d/m/Y') . ' s.d. ' . $doc->return_date->format('d/m/Y')
+                                : null,
+                        ]),
+                        secondaryActionText: 'Sesuaikan Biaya SPPD',
+                        secondaryActionUrl: $sppdCostUrl,
+                    ));
+                }
+
+                return;
+            }
+
             $requesterEmployee = $request->requester;
             $requesterName = $requesterEmployee?->name ?? 'Pemohon';
             $notifiedUserIds = [];
 
-            if ($requesterEmployee && ! $requesterEmployee->isBusinessDivisionHead() && ! $requesterEmployee->isContractManager()) {
+            $isAssignedEmployeeAlreadyApprovedCost = $doc instanceof SppdCost
+                && $requesterEmployee
+                && (string) $requesterEmployee->id === (string) $doc->sppd?->employee_id
+                && $this->hasEmployeeApprovedSppdCost($doc);
+
+            if ($requesterEmployee && ! $isAssignedEmployeeAlreadyApprovedCost && ! $requesterEmployee->isBusinessDivisionHead() && ! $requesterEmployee->isContractManager()) {
                 $requesterUser = $requesterEmployee->user;
                 if ($this->isNotifiableUser($requesterUser, $notifiedUserIds)) {
                     $notifiedUserIds[] = $requesterUser->id;
+                    $sppdFormUrl = ($event === 'approved' && $request->document instanceof Memo)
+                        ? $this->safeResourceUrl(fn () => SppdResource::getUrl('index', panel: 'admin'), $baseUrl . '/admin/sppds')
+                        : null;
+
                     $requesterUser->notify(new ApprovalStatusNotification(
                         event: $event,
                         documentTypeLabel: $typeLabel,
@@ -122,6 +226,8 @@ class ApprovalNotificationService
                         notes: $notes,
                         actionUrl: $actionUrl,
                         details: $details,
+                        secondaryActionText: $sppdFormUrl ? 'Lengkapi Formulir' : null,
+                        secondaryActionUrl: $sppdFormUrl,
                     ));
                 }
             }
@@ -175,6 +281,9 @@ class ApprovalNotificationService
         $users = [];
 
         if ($doc instanceof SppdCost) {
+            if ($this->hasEmployeeApprovedSppdCost($doc)) {
+                return $users;
+            }
             $employee = $doc->sppd?->employee;
             if ($employee && ! $employee->isBusinessDivisionHead() && ! $employee->isContractManager() && $employee->user) {
                 $users[] = $employee->user;
@@ -184,11 +293,23 @@ class ApprovalNotificationService
         return $users;
     }
 
+    protected function hasEmployeeApprovedSppdCost(SppdCost $cost): bool
+    {
+        return \App\Models\DocumentSignature::where('document_type', SppdCost::class)
+            ->where('document_id', $cost->id)
+            ->where('role_type', 'requester')
+            ->exists();
+    }
+
     /**
      * @return array{0: string, 1: string, 2: ?string, 3: array<string, string>}
      */
-    protected function resolveDocumentSummary(ApprovalRequest $request, string $event = 'submitted'): array
-    {
+    protected function resolveDocumentSummary(
+        ApprovalRequest $request,
+        string $event = 'submitted',
+        ?Employee $approverEmployee = null,
+        ?string $stepResolverClass = null,
+    ): array {
         $doc = $request->document;
         $baseUrl = rtrim((string) config('app.url'), '/');
 
@@ -211,9 +332,52 @@ class ApprovalNotificationService
         }
 
         if ($doc instanceof Sppd) {
+            $doc->loadMissing('businessTrip.memo');
             $sppdGroup = $doc->business_trip_id
-                ? Sppd::with('employee')->where('business_trip_id', $doc->business_trip_id)->get()
-                : collect([$doc->loadMissing('employee')]);
+                ? Sppd::with(['employee.manager', 'employee.user'])->where('business_trip_id', $doc->business_trip_id)->get()
+                : collect([$doc->loadMissing(['employee.manager', 'employee.user'])]);
+
+            if ($event === 'submitted' && $approverEmployee) {
+                $resolver = new ApprovalResolver();
+                $scopeResolver = match ($stepResolverClass) {
+                    SupervisorAuthorityResolver::class => new SupervisorAuthorityResolver(),
+                    ManagerAuthorityResolver::class => new ManagerAuthorityResolver(),
+                    default => null,
+                };
+
+                $sppdGroup = $sppdGroup->filter(function (Sppd $item) use ($resolver, $scopeResolver, $approverEmployee, $stepResolverClass): bool {
+                    $itemRequest = $item->approvalRequests()
+                        ->with(['requester', 'document', 'steps.policyStep'])
+                        ->latest('id')
+                        ->first();
+
+                    if ($itemRequest) {
+                        if ($itemRequest->status !== 'pending') {
+                            return false;
+                        }
+
+                        if ($stepResolverClass && $itemRequest->currentStep()?->policyStep?->resolver_class !== $stepResolverClass) {
+                            return false;
+                        }
+
+                        return $resolver->canApprove($itemRequest, $approverEmployee);
+                    }
+
+                    if (! $scopeResolver || ! $item->employee) {
+                        return false;
+                    }
+
+                    $probe = new ApprovalRequest([
+                        'document_type' => Sppd::class,
+                        'document_id' => $item->id,
+                        'requester_employee_id' => $item->employee_id,
+                    ]);
+                    $probe->setRelation('requester', $item->employee);
+                    $probe->setRelation('document', $item);
+
+                    return $scopeResolver->hasAuthority($probe, $approverEmployee);
+                })->values();
+            }
 
             $employeeNames = $sppdGroup
                 ->map(fn (Sppd $item) => $item->employee?->name)
@@ -225,11 +389,14 @@ class ApprovalNotificationService
                 ? $doc->departure_date->format('d/m/Y') . ' s.d. ' . $doc->return_date->format('d/m/Y')
                 : null;
 
+            $sppdAgenda = $doc->assignment_purpose ?: ($doc->businessTrip?->memo?->agenda ?: ($doc->businessTrip?->memo?->title ?: $doc->businessTrip?->activity_name));
+
             return [
                 'SPPD',
                 (string) ($doc->sppd_number ?? ''),
                 $this->safeResourceUrl(fn () => SppdApprovalResource::getUrl('index'), $baseUrl),
                 array_filter([
+                    'Agenda' => $sppdAgenda,
                     'Tujuan Perjalanan' => $doc->destination_location,
                     'Jadwal Perjalanan' => $dateRange,
                     'Jumlah Pegawai' => $employeeNames->count() . ' orang',
@@ -306,7 +473,20 @@ class ApprovalNotificationService
                 $this->safeResourceUrl(fn () => OfficialTravelApprovalResource::getUrl('index'), $baseUrl),
                 array_filter([
                     'Nama Pekerjaan' => $doc->work_name,
-                    'Total Tagihan' => 'Rp ' . number_format((float) $doc->total_amount, 0, ',', '.'),
+                    'Total Tagihan' => 'Rp ' . number_format((float) ($doc->grand_total ?: $doc->total_work_cost), 0, ',', '.'),
+                ]),
+            ];
+        }
+
+        if ($doc instanceof OvertimeRecap) {
+            return [
+                'Rekap Biaya Lembur',
+                (string) ($doc->recap_number ?? ''),
+                $this->safeResourceUrl(fn () => OvertimeRecapApprovalResource::getUrl('index'), $baseUrl),
+                array_filter([
+                    'Nama Pekerjaan' => $doc->work_name,
+                    'Periode' => $doc->period_label,
+                    'Total Tagihan' => 'Rp ' . number_format((float) $doc->grand_total, 0, ',', '.'),
                 ]),
             ];
         }
@@ -350,21 +530,51 @@ class ApprovalNotificationService
         ];
     }
 
-    protected function resolveBusinessTripId(ApprovalRequest $request): ?int
+    protected function resolveBusinessTripId(ApprovalRequest $request): ?string
     {
         $doc = $request->document;
 
         if ($doc instanceof Sppd) {
-            return $doc->business_trip_id ? (int) $doc->business_trip_id : null;
+            return $doc->business_trip_id ? (string) $doc->business_trip_id : null;
         }
 
         if ($doc instanceof SppdCost) {
             $doc->loadMissing('sppd');
 
-            return $doc->sppd?->business_trip_id ? (int) $doc->sppd->business_trip_id : null;
+            return $doc->sppd?->business_trip_id ? (string) $doc->sppd->business_trip_id : null;
         }
 
         return null;
+    }
+
+    protected function resolvePendingRequesterName(ApprovalRequest $request, ?int $stepOrder): string
+    {
+        $doc = $request->document;
+
+        if ($doc instanceof Sppd) {
+            if ($stepOrder === 1 && auth()->check()) {
+                $authUser = auth()->user();
+
+                return $authUser->employee?->name ?? $authUser->name ?? 'Pemohon';
+            }
+
+            $submitLog = SppdLog::with('deletedByUser.employee')
+                ->where('sppd_id', $doc->id)
+                ->where('action', 'submitted')
+                ->latest('id')
+                ->first();
+
+            if ($submitLog?->deletedByUser) {
+                return $submitLog->deletedByUser->employee?->name ?? $submitLog->deletedByUser->name ?? 'Pemohon';
+            }
+
+            $doc->loadMissing('businessTrip.memo.creator');
+            if ($doc->businessTrip?->memo?->creator) {
+                return $doc->businessTrip->memo->creator->name;
+            }
+        }
+
+        return $request->requester?->name ?? 'Pemohon';
     }
 
     protected function safeResourceUrl(callable $resolver, string $fallback): ?string

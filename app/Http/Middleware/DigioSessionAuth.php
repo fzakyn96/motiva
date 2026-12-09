@@ -71,7 +71,7 @@ class DigioSessionAuth
             return $this->denyAccess($request, 'unregistered', $username);
         }
 
-        if (! Auth::check() || (int) Auth::id() !== (int) $user->id) {
+        if (! Auth::check() || (string) Auth::id() !== (string) $user->id) {
             Auth::login($user);
         }
 

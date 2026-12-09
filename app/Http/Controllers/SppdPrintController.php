@@ -20,9 +20,12 @@ class SppdPrintController extends Controller
         if (! $bypassAuth) {
             $user = auth()->user();
             if ($user && $user->hasRole('HR') && ! $user->hasAnyRole(['Superadmin', 'Admin']) && $user->employee?->work_area_id) {
-                if ($sppd->employee?->work_area_id && (int) $sppd->employee->work_area_id !== (int) $user->employee->work_area_id) {
+                if ($sppd->employee?->work_area_id && (string) $sppd->employee->work_area_id !== (string) $user->employee->work_area_id) {
                     abort(403, 'Akses form SPPD area kerja lain tidak diizinkan.');
                 }
+            }
+            if ($user && ! \App\Filament\Admin\Resources\SppdResource::canPrint($sppd, $user)) {
+                abort(403, 'Dokumen SPPD hanya dapat dicetak setelah Anda menyetujuinya.');
             }
         }
 

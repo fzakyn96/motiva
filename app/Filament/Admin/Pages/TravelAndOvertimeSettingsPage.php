@@ -122,7 +122,7 @@ class TravelAndOvertimeSettingsPage extends Page implements HasForms
                         Tabs\Tab::make('Kerja Lembur (SPKL & PP 35/2021)')
                             ->icon('heroicon-o-clock')
                             ->schema([
-                                Section::make('Wewenang Pembuatan Perintah Kerja Lembur (Bagian A)')
+                                Section::make('Wewenang Pembuatan Perintah Kerja Lembur')
                                     ->icon('heroicon-o-user-group')
                                     ->iconColor('primary')
                                     ->schema([

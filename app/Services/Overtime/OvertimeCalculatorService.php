@@ -21,8 +21,12 @@ class OvertimeCalculatorService
             return 'L';
         }
 
+        if ($isShiftDayOff) {
+            return 'L';
+        }
+
         if ($workMode === 'shift') {
-            return $isShiftDayOff ? 'L' : 'N';
+            return 'N';
         }
 
         return $carbon->isWeekend() ? 'L' : 'N';
@@ -116,17 +120,21 @@ class OvertimeCalculatorService
     {
         $emp = $employee ?? $order->employee;
         $workMode = $order->work_mode ?: ($emp?->overtime_work_mode ?: 'non_shift');
-        $dayType = $this->resolveDayType(
-            $order->overtime_date,
-            $workMode,
-            (bool) $order->is_shift_day_off
-        );
+        $dayType = in_array($order->day_type, ['N', 'L'], true)
+            ? $order->day_type
+            : $this->resolveDayType(
+                $order->overtime_date,
+                $workMode,
+                (bool) $order->is_shift_day_off
+            );
 
         $hours = 0.0;
         if ($order->start_time && $order->end_time) {
             $hours = $this->calculateDurationHours($order->start_time, $order->end_time);
         } elseif ($order->actual_hours !== null) {
             $hours = (float) $order->actual_hours;
+        } elseif ($order->planned_hours !== null) {
+            $hours = (float) $order->planned_hours;
         }
 
         $ud = (float) ($emp?->base_salary ?? 0);

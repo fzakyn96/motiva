@@ -2,12 +2,17 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 class OvertimeRecap extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'recap_number',
         'period_month',
@@ -48,6 +53,100 @@ class OvertimeRecap extends Model
         return $this->hasMany(OvertimeRecapItem::class)->orderBy('id');
     }
 
+    public function approvalRequests(): MorphMany
+    {
+        return $this->morphMany(ApprovalRequest::class, 'document');
+    }
+
+    public function getPeriodLabelAttribute(): string
+    {
+        if (! $this->period_month || ! $this->period_year) {
+            return '-';
+        }
+
+        return \Carbon\Carbon::create($this->period_year, $this->period_month, 1)
+            ->locale('id')
+            ->translatedFormat('F Y');
+    }
+
+    public function getWorkNameAttribute(): string
+    {
+        return $this->title ?: ('Pekerjaan ' . ($this->department?->name ?? 'Semua Departemen'));
+    }
+
+    /**
+     * @return array{prepared_by: ?Employee, checked_by: \Illuminate\Support\Collection<int, Employee>, approved_by: ?Employee}
+     */
+    public function resolveSignatories(): array
+    {
+        $this->loadMissing(['items.employee.workArea.coordinator.position', 'items.employee.manager.position', 'department']);
+
+        $baseSig = BusinessTrip::resolveSignatoriesForTrips([], $this->department_id);
+        $checkedBy = collect();
+
+        $areaIds = $this->items
+            ->pluck('employee.work_area_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if (! empty($areaIds) && \Illuminate\Support\Facades\Schema::hasTable('work_areas')) {
+            $areas = WorkArea::with(['coordinator.position', 'coordinator.department', 'coordinator.user'])
+                ->whereIn('id', $areaIds)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($areas as $area) {
+                $coord = $area->coordinator;
+                if ($coord && ! $coord->isBusinessDivisionHead() && ! $checkedBy->contains('id', $coord->id)) {
+                    $checkedBy->push($coord);
+                }
+            }
+        }
+
+        if ($checkedBy->isEmpty()) {
+            foreach ($this->items as $item) {
+                $mgr = $item->employee?->manager;
+                if ($mgr && ! $mgr->isBusinessDivisionHead() && ! $checkedBy->contains('id', $mgr->id)) {
+                    $checkedBy->push($mgr);
+                }
+            }
+        }
+
+        if ($checkedBy->isEmpty()) {
+            $checkedBy = $baseSig['checked_by'];
+        }
+
+        return [
+            'prepared_by' => $baseSig['prepared_by'],
+            'checked_by' => $checkedBy,
+            'approved_by' => $baseSig['approved_by'],
+        ];
+    }
+
+    public function ensureApprovalRequestExists(?Employee $requester = null): ApprovalRequest
+    {
+        $existing = $this->approvalRequests()
+            ->whereIn('status', ['pending', 'approved'])
+            ->latest('id')
+            ->first();
+
+        if ($existing) {
+            return $existing->fresh(['steps.policyStep']);
+        }
+
+        $request = BusinessTrip::createRecapApprovalFor($this, $requester, $this->department_id);
+
+        if ($this->status !== 'pending') {
+            $this->update(['status' => 'pending']);
+        }
+
+        app(\App\Services\Approval\ApprovalNotificationService::class)->notifyPendingApprovers($request);
+
+        return $request;
+    }
+
     public static function generateRecapNumber(int $month, int $year): string
     {
         $mm = str_pad((string) $month, 2, '0', STR_PAD_LEFT);
@@ -79,7 +178,7 @@ class OvertimeRecap extends Model
 
         $grouped = [];
         foreach ($orders as $order) {
-            $empId = (int) $order->employee_id;
+            $empId = (string) $order->employee_id;
             if (! isset($grouped[$empId])) {
                 $grouped[$empId] = [
                     'shift_hours' => 0.0,
@@ -134,5 +233,87 @@ class OvertimeRecap extends Model
         ]);
 
         return $this->refresh();
+    }
+
+    public static function syncForMonth(int $month, int $year, ?string $creatorId = null, ?string $workAreaId = null): ?self
+    {
+        $ordersQuery = OvertimeOrder::query()
+            ->whereYear('overtime_date', $year)
+            ->whereMonth('overtime_date', $month)
+            ->where('report_status', 'approved')
+            ->when($workAreaId, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('work_area_id', $workAreaId)));
+
+        $firstOrder = (clone $ordersQuery)->with('employee')->orderBy('id')->first();
+        if (! $firstOrder) {
+            return null;
+        }
+
+        $departmentId = $firstOrder->employee?->department_id
+            ?? Department::where('code', 'MESI')->value('id')
+            ?? Department::value('id');
+        $deptName = $departmentId ? Department::whereKey($departmentId)->value('name') : null;
+        $periodLabel = \Carbon\Carbon::create($year, $month, 1)->locale('id')->translatedFormat('F Y');
+
+        $recap = static::where('period_year', $year)
+            ->where('period_month', $month)
+            ->when($departmentId, fn ($q) => $q->where('department_id', $departmentId))
+            ->latest('id')
+            ->first();
+
+        if ($recap && ($recap->status === 'approved' || $recap->approvalRequests()->whereIn('status', ['pending', 'approved'])->exists())) {
+            return $recap;
+        }
+
+        if (! $recap) {
+            $recap = static::create([
+                'recap_number' => static::generateRecapNumber($month, $year),
+                'period_month' => $month,
+                'period_year' => $year,
+                'title' => 'Rekapitulasi Biaya Reimbursement Lembur ' . ($deptName ? "Pekerjaan {$deptName}" : "Periode {$periodLabel}"),
+                'department_id' => $departmentId,
+                'creator_id' => $creatorId ?? auth()->id(),
+                'status' => 'draft',
+            ]);
+        }
+
+        return $recap->recalculateFromOrders();
+    }
+
+    /**
+     * @return array{months: int, items: int}
+     */
+    public static function syncAllMissingMonths(?string $creatorId = null, ?string $workAreaId = null): array
+    {
+        $approvedOrders = OvertimeOrder::query()
+            ->where('report_status', 'approved')
+            ->whereNotNull('overtime_date')
+            ->when($workAreaId, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('work_area_id', $workAreaId)))
+            ->get(['id', 'overtime_date']);
+
+        if ($approvedOrders->isEmpty()) {
+            return ['months' => 0, 'items' => 0];
+        }
+
+        $periods = $approvedOrders
+            ->map(function (OvertimeOrder $order): array {
+                $dt = \Carbon\Carbon::parse($order->overtime_date);
+
+                return [(int) $dt->year, (int) $dt->month];
+            })
+            ->unique(fn (array $pair) => sprintf('%04d-%02d', $pair[0], $pair[1]))
+            ->values();
+
+        $syncedMonths = 0;
+        $syncedItems = 0;
+
+        foreach ($periods as [$year, $month]) {
+            $recap = static::syncForMonth($month, $year, $creatorId, $workAreaId);
+            if ($recap) {
+                $syncedMonths++;
+                $syncedItems += $recap->items()->count();
+            }
+        }
+
+        return ['months' => $syncedMonths, 'items' => $syncedItems];
     }
 }

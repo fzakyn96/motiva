@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -9,6 +11,8 @@ use Illuminate\Support\Facades\Schema;
 
 class OvertimeOrder extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'overtime_number',
         'employee_id',

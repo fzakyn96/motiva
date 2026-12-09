@@ -36,7 +36,24 @@ class OfficialTravelRecapResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Rekap Biaya Perjalanan Dinas';
 
-    protected static ?int $navigationSort = 2;
+    protected static ?int $navigationSort = 3;
+
+    public static function getNavigationBadge(): ?string
+    {
+        $count = static::getEloquentQuery()->count();
+
+        return $count > 0 ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        return 'info';
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Total Rekap Biaya Perjalanan Dinas';
+    }
 
     public static function shouldRegisterNavigation(): bool
     {
@@ -52,14 +69,14 @@ class OfficialTravelRecapResource extends Resource
         return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Division Head', 'Supervisor']);
     }
 
-    public static function getHrWorkAreaId(): ?int
+    public static function getHrWorkAreaId(): ?string
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         if (! $user || ! $user->hasRole('HR') || $user->hasAnyRole(['Superadmin', 'Admin', 'Manager', 'Division Head'])) {
             return null;
         }
 
-        return $user->employee?->work_area_id ? (int) $user->employee->work_area_id : null;
+        return $user->employee?->work_area_id ? (string) $user->employee->work_area_id : null;
     }
 
     public static function canView(Model $record): bool
@@ -94,7 +111,9 @@ class OfficialTravelRecapResource extends Resource
             return true;
         }
 
-        return static::canView($record) && RecapTableSupport::latestApproval($record)?->status !== 'approved';
+        $latestStatus = RecapTableSupport::latestApproval($record)?->status;
+
+        return static::canView($record) && in_array($latestStatus, [null, 'rejected'], true);
     }
 
     public static function canDelete(Model $record): bool
@@ -154,7 +173,7 @@ class OfficialTravelRecapResource extends Resource
                             ->searchable()
                             ->live()
                             ->afterStateUpdated(function ($state, Forms\Set $set) use ($setting): void {
-                                $ids = is_array($state) ? array_values(array_filter(array_map('intval', $state))) : ($state ? [(int) $state] : []);
+                                $ids = is_array($state) ? array_values(array_filter(array_map('strval', $state))) : ($state ? [(string) $state] : []);
                                 if (empty($ids)) {
                                     return;
                                 }
@@ -167,7 +186,7 @@ class OfficialTravelRecapResource extends Resource
                                 $firstTrip = $trips->first();
                                 $allSppds = $trips->flatMap->sppds;
                                 if ($hrAreaId) {
-                                    $allSppds = $allSppds->filter(fn ($s) => (int) ($s->employee?->work_area_id ?? 0) === $hrAreaId)->values();
+                                    $allSppds = $allSppds->filter(fn ($s) => (string) ($s->employee?->work_area_id ?? '') === $hrAreaId)->values();
                                 }
                                 $unitNames = $allSppds->map(fn ($s) => $s->employee?->department?->name)->filter()->unique()->values();
                                 if ($unitNames->isEmpty() && $firstTrip->memo?->department?->name) {
@@ -205,7 +224,7 @@ class OfficialTravelRecapResource extends Resource
                                         if (! $sppd->cost) {
                                             continue;
                                         }
-                                        if ($hrAreaId && (int) ($sppd->employee?->work_area_id ?? 0) !== $hrAreaId) {
+                                        if ($hrAreaId && (string) ($sppd->employee?->work_area_id ?? '') !== $hrAreaId) {
                                             continue;
                                         }
                                         $empName = $sppd->employee?->name ?? '-';
@@ -470,7 +489,7 @@ class OfficialTravelRecapResource extends Resource
                                     return $items;
                                 }
 
-                                return $items->filter(fn (OfficialTravelRecapItem $item) => ! $item->sppd || ! $item->sppd->employee?->work_area_id || (int) $item->sppd->employee->work_area_id === $hrAreaId)->values();
+                                return $items->filter(fn (OfficialTravelRecapItem $item) => ! $item->sppd || ! $item->sppd->employee?->work_area_id || (string) $item->sppd->employee->work_area_id === $hrAreaId)->values();
                             })
                             ->label('')
                             ->columns(['default' => 1, 'md' => 4])

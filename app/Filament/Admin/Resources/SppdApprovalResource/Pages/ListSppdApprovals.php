@@ -3,7 +3,6 @@
 namespace App\Filament\Admin\Resources\SppdApprovalResource\Pages;
 
 use App\Filament\Admin\Resources\SppdApprovalResource;
-use App\Filament\Admin\Widgets\SppdOverviewWidget;
 use Filament\Resources\Components\Tab;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,13 +16,6 @@ class ListSppdApprovals extends ListRecords
     protected function getHeaderActions(): array
     {
         return [];
-    }
-
-    protected function getHeaderWidgets(): array
-    {
-        return [
-            SppdOverviewWidget::class,
-        ];
     }
 
     public function getTabs(): array

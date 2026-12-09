@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Resources;
 
 use App\Filament\Admin\Resources\UserResource\Pages;
+use App\Models\Employee;
 use App\Models\User;
 use Filament\Forms;
 use Filament\Forms\Form;
@@ -10,6 +11,8 @@ use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use App\Models\Role;
 
 class UserResource extends Resource
 {
@@ -55,6 +58,52 @@ class UserResource extends Resource
                     ->iconColor('primary')
                     ->description('Kelola identitas login pengguna, peran akses (role), dan kata sandi keamanan.')
                     ->schema([
+                        Forms\Components\Select::make('employee_id')
+                            ->label('Tautkan ke Data Pegawai (Opsional)')
+                            ->prefixIcon('heroicon-m-identification')
+                            ->placeholder('Pilih pegawai yang belum memiliki akun...')
+                            ->options(function (): array {
+                                return Employee::with(['position', 'workArea'])
+                                    ->whereNull('user_id')
+                                    ->orderBy('name')
+                                    ->get()
+                                    ->mapWithKeys(function (Employee $emp): array {
+                                        $parts = array_filter([
+                                            $emp->identity_number ? "({$emp->identity_number})" : null,
+                                            $emp->position?->name,
+                                            $emp->workArea?->name,
+                                        ]);
+
+                                        return [$emp->id => $emp->name . (! empty($parts) ? ' — ' . implode(' • ', $parts) : '')];
+                                    })
+                                    ->all();
+                            })
+                            ->searchable()
+                            ->live()
+                            ->dehydrated(false)
+                            ->visible(fn (string $context): bool => $context === 'create')
+                            ->helperText('Pilih pegawai agar nama, username, email, dan peran terisi otomatis — Anda cukup membuat kata sandi saja.')
+                            ->afterStateUpdated(function ($state, Forms\Set $set): void {
+                                if (! $state) {
+                                    return;
+                                }
+
+                                $emp = Employee::with('position')->find($state);
+                                if (! $emp) {
+                                    return;
+                                }
+
+                                [$username, $email] = static::generateUniqueCredentialsForEmployee($emp);
+                                $roleId = static::inferDefaultRoleIdForEmployee($emp);
+
+                                $set('name', $emp->name);
+                                $set('username', $username);
+                                $set('email', $email);
+                                if ($roleId !== null) {
+                                    $set('roles', [$roleId]);
+                                }
+                            })
+                            ->columnSpanFull(),
                         Forms\Components\TextInput::make('name')
                             ->label('Nama Lengkap Pengguna')
                             ->prefixIcon('heroicon-m-user')
@@ -171,5 +220,51 @@ class UserResource extends Resource
         return [
             'index' => Pages\ManageUsers::route('/'),
         ];
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    public static function generateUniqueCredentialsForEmployee(Employee $emp): array
+    {
+        $base = Str::slug($emp->name, '.');
+        if ($base === '') {
+            $base = 'user.' . $emp->id;
+        }
+
+        $username = $base;
+        $counter = 1;
+        while (User::whereRaw('LOWER(username) = ?', [strtolower($username)])->exists()) {
+            $counter++;
+            $username = "{$base}{$counter}";
+        }
+
+        $email = "{$username}@motiva.local";
+        $emailCounter = 1;
+        while (User::whereRaw('LOWER(email) = ?', [strtolower($email)])->exists()) {
+            $emailCounter++;
+            $email = "{$username}{$emailCounter}@motiva.local";
+        }
+
+        return [$username, $email];
+    }
+
+    public static function inferDefaultRoleIdForEmployee(Employee $emp): ?string
+    {
+        $posName = strtoupper((string) ($emp->position?->name ?? ''));
+        $posCode = strtoupper((string) ($emp->position?->code ?? ''));
+        $level = (int) ($emp->position?->level ?? 0);
+
+        $roleName = match (true) {
+            str_contains($posName, 'DIVISION HEAD') || str_contains($posCode, 'BDH') || str_contains($posCode, 'DIV') => 'Division Head',
+            $level === 1 || str_contains($posName, 'MANAJER') || str_contains($posName, 'MANAGER') || str_starts_with($posCode, 'MGR') => 'Manager',
+            $level === 2 || str_contains($posName, 'SUPERVISOR') || str_contains($posCode, 'SPV') => 'Supervisor',
+            str_contains($posName, 'HR') || str_contains($posName, 'HUMAN RESOURCE') || str_starts_with($posCode, 'HR') => 'HR',
+            default => 'Staff',
+        };
+
+        $roleId = Role::where('name', $roleName)->value('id');
+
+        return $roleId ? (string) $roleId : null;
     }
 }

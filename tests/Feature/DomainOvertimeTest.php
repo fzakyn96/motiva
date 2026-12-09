@@ -19,7 +19,7 @@ use App\Services\Overtime\OvertimeWorkflowService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
-use Spatie\Permission\Models\Role;
+use App\Models\Role;
 use Tests\TestCase;
 
 class DomainOvertimeTest extends TestCase
@@ -284,6 +284,10 @@ class DomainOvertimeTest extends TestCase
         $this->assertSame('L', $calculator->resolveDayType('2026-04-04', 'non_shift'));
         $this->assertSame('N', $calculator->resolveDayType('2026-04-04', 'shift', false));
         $this->assertSame('L', $calculator->resolveDayType('2026-04-04', 'shift', true));
+
+        // 2026-04-06 is Monday -> N for non_shift normally, but L if Shift employee is backing up Non-Shift on their shift day off
+        $this->assertSame('N', $calculator->resolveDayType('2026-04-06', 'non_shift', false));
+        $this->assertSame('L', $calculator->resolveDayType('2026-04-06', 'non_shift', true));
     }
 
     public function test_overtime_compliance_validation_warning_and_block_modes(): void
@@ -581,5 +585,786 @@ ICS;
         // 3 hours on N: 2.0 + 2 * 2.5 = 7.0
         $this->assertSame(7.0, $calc->calculateMultiplier(3, 'N'));
         $this->assertSame(1001.0, $calc->roundAmount(1000.1));
+    }
+
+    public function test_overtime_form_auto_calculates_planned_hours_from_start_and_end_time(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Lembur']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'name' => 'HR Lembur',
+            'identity_number' => 'HR-OT',
+        ]);
+
+        $workerUser = User::factory()->create(['name' => 'Pegawai Lembur']);
+        $workerUser->assignRole('Staff');
+        $worker = Employee::create([
+            'user_id' => $workerUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'name' => 'Pegawai Lembur',
+            'identity_number' => 'EMP-OT',
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+        ]);
+
+        $this->actingAs($hrUser);
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\CreateOvertimeOrder::class)
+            ->fillForm([
+                'employee_id' => $worker->id,
+                'satuan_kerja' => 'Operasional',
+                'command_date' => '2026-12-03',
+                'overtime_date' => '2026-12-03',
+                'start_time' => '18:00',
+                'end_time' => '21:30',
+                'work_description' => 'Backup dan maintenance server malam',
+            ])
+            ->assertFormSet([
+                'planned_hours' => 3.5,
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $order = OvertimeOrder::where('employee_id', $worker->id)->latest('id')->firstOrFail();
+        $this->assertSame('18:00', $order->start_time);
+        $this->assertSame('21:30', $order->end_time);
+        $this->assertEquals(3.5, (float) $order->planned_hours);
+        $this->assertGreaterThan(33000, (float) $order->hourly_tariff);
+        $this->assertGreaterThan(0, (float) $order->multiplier);
+        $this->assertGreaterThan(0, (float) $order->overtime_pay);
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\ViewOvertimeOrder::class, ['record' => $order->id])
+            ->assertSuccessful()
+            ->assertSee('3.50 Jam (Estimasi)')
+            ->assertSee('Rp 33.121');
+    }
+
+    public function test_updating_employee_salary_recalculates_unapproved_overtime_orders(): void
+    {
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $pos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $emp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'name' => 'Pegawai Gaji Telat',
+            'identity_number' => 'EMP-LATE',
+            'base_salary' => 0,
+            'position_allowance' => 0,
+        ]);
+
+        $pendingOrder = OvertimeOrder::create([
+            'employee_id' => $emp->id,
+            'satuan_kerja' => 'Operasional',
+            'command_date' => '2026-12-03',
+            'overtime_date' => '2026-12-03',
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 4,
+            'hourly_tariff' => 0,
+            'multiplier' => 7.5,
+            'overtime_pay' => 0,
+            'command_status' => 'approved',
+            'report_status' => 'pending',
+            'status' => 'report_pending',
+            'work_description' => 'Maintenance',
+        ]);
+
+        $approvedOrder = OvertimeOrder::create([
+            'employee_id' => $emp->id,
+            'satuan_kerja' => 'Operasional',
+            'command_date' => '2026-11-20',
+            'overtime_date' => '2026-11-20',
+            'start_time' => '18:00',
+            'end_time' => '20:00',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 2,
+            'hourly_tariff' => 10000,
+            'multiplier' => 3.5,
+            'overtime_pay' => 35000,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+            'work_description' => 'Sudah final',
+        ]);
+
+        // Update gaji pegawai -> hanya order yang belum approved ikut terhitung ulang
+        $emp->update([
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+        ]);
+
+        $pendingOrder->refresh();
+        $approvedOrder->refresh();
+
+        $this->assertGreaterThan(33000, (float) $pendingOrder->hourly_tariff);
+        $this->assertGreaterThan(248000, (float) $pendingOrder->overtime_pay);
+        $this->assertEquals(10000.0, (float) $approvedOrder->hourly_tariff);
+        $this->assertEquals(35000.0, (float) $approvedOrder->overtime_pay);
+    }
+
+    public function test_overtime_recap_auto_syncs_on_approval_and_supports_manual_sync(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Management Enterprise System Infrastructure Information (MESI)', 'code' => 'MESI']);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $staffPos = Position::create(['name' => 'Network Operator', 'code' => 'NET-OP', 'level' => 4]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Sync']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'name' => 'HR Sync',
+            'identity_number' => 'HR-SYNC',
+        ]);
+
+        $mgrUser = User::factory()->create([
+            'name' => 'Manager Sync',
+            'signature_type' => 'draw',
+            'signature_data' => $this->dummyPng,
+        ]);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'user_id' => $mgrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'Manager Sync',
+            'identity_number' => 'MGR-SYNC',
+        ]);
+
+        $workerUser = User::factory()->create([
+            'name' => 'Heru Sync',
+            'signature_type' => 'draw',
+            'signature_data' => $this->dummyPng,
+        ]);
+        $workerUser->assignRole('Staff');
+        $worker = Employee::create([
+            'user_id' => $workerUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $mgrEmp->id,
+            'name' => 'Heru Sync',
+            'identity_number' => 'EMP-SYNC',
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+        ]);
+
+        $service = app(\App\Services\Overtime\OvertimeWorkflowService::class);
+        $order = OvertimeOrder::create([
+            'employee_id' => $worker->id,
+            'satuan_kerja' => 'MESI',
+            'command_date' => '2026-04-10',
+            'overtime_date' => '2026-04-10',
+            'work_mode' => 'non_shift',
+            'work_description' => 'Perbaikan jaringan April',
+            'creator_user_id' => $hrUser->id,
+            'creator_employee_id' => $hrEmp->id,
+        ]);
+        $service->approveCommand($order, $mgrEmp, 'OK');
+        $service->submitReport($order->fresh(), $worker, [
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'actual_result' => 'Selesai',
+            'report_date' => '2026-04-10',
+        ]);
+
+        // Approve Bagian B -> OvertimeRecap bulan April 2026 harus otomatis tersinkron
+        $service->approveReport($order->fresh(), $mgrEmp, 'OK Final');
+
+        $recap = \App\Models\OvertimeRecap::where('period_year', 2026)
+            ->where('period_month', 4)
+            ->firstOrFail();
+
+        $this->assertGreaterThan(0, (float) $recap->grand_total);
+        $this->assertSame(1, $recap->items()->count());
+
+        // HR juga bisa klik tombol Sinkronkan Rekap Lembur pada ListOvertimeRecaps
+        $this->actingAs($hrUser);
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeRecapResource\Pages\ListOvertimeRecaps::class)
+            ->assertActionVisible('sync_monthly_recap')
+            ->callAction('sync_monthly_recap', data: [
+                'sync_all_months' => false,
+                'month' => 4,
+                'year' => 2026,
+            ])
+            ->assertNotified('Rekap Lembur Tersinkron');
+
+        $this->get(route('overtime-recaps.print', $recap))
+            ->assertSuccessful()
+            ->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_overtime_recap_requires_hr_submission_before_manager_approval(): void
+    {
+        foreach (['Manager', 'HR', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+
+        $org = \App\Models\Organization::first() ?? \App\Models\Organization::create(['code' => 'PKJ', 'name' => 'PT Perkasa']);
+        $dept = \App\Models\Department::create(['organization_id' => $org->id, 'code' => 'OPS-RECAP', 'name' => 'Operasional Rekap']);
+        $area = \App\Models\WorkArea::create(['code' => 'AREA-RECAP', 'name' => 'Area Rekap', 'department_id' => $dept->id]);
+        $mgrPos = \App\Models\Position::create(['code' => 'MGR', 'name' => 'Manajer Area', 'level' => 1]);
+        $hrPos = \App\Models\Position::create(['code' => 'HR-OP', 'name' => 'HR Operation', 'level' => 3]);
+        $staffPos = \App\Models\Position::create(['code' => 'STAFF', 'name' => 'Staff', 'level' => 4]);
+
+        $mgrUser = User::factory()->create(['name' => 'Manager Rekap', 'signature_type' => 'draw', 'signature_data' => $this->dummyPng]);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $mgrUser->id,
+            'name' => 'Manager Rekap',
+            'identity_number' => 'MGR-REC-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $mgrPos->id,
+        ]);
+        $area->update(['coordinator_employee_id' => $mgrEmp->id]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Rekap']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $hrUser->id,
+            'name' => 'HR Rekap',
+            'identity_number' => 'HR-REC-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $hrPos->id,
+        ]);
+
+        $workerUser = User::factory()->create(['name' => 'Pegawai Rekap']);
+        $workerUser->assignRole('Staff');
+        $worker = Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $workerUser->id,
+            'name' => 'Pegawai Rekap',
+            'identity_number' => 'STF-REC-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'base_salary' => 5730000,
+            'overtime_work_mode' => 'non_shift',
+        ]);
+
+        $recap = \App\Models\OvertimeRecap::create([
+            'recap_number' => \App\Models\OvertimeRecap::generateRecapNumber(5, 2026),
+            'period_month' => 5,
+            'period_year' => 2026,
+            'title' => 'Rekapitulasi Biaya Lembur Mei 2026',
+            'department_id' => $dept->id,
+            'creator_id' => $hrUser->id,
+            'status' => 'draft',
+            'total_non_shift_amount' => 150000,
+            'grand_total' => 150000,
+        ]);
+        $recap->items()->create([
+            'employee_id' => $worker->id,
+            'shift_hours' => 0,
+            'shift_amount' => 0,
+            'non_shift_hours' => 3,
+            'non_shift_amount' => 150000,
+            'total_amount' => 150000,
+        ]);
+
+        // Sebelum diajukan HR: Manager tidak melihat menu Keuangan Rekap Lembur & antrian Persetujuan Rekap Lembur masih kosong
+        $this->actingAs($mgrUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeRecapResource::shouldRegisterNavigation());
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny());
+        $this->assertSame(0, \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery()->count());
+
+        // Siapkan juga Division Head Perkasa (BDH) & Division Head PGN agar alur berjenjang 3 tahap teruji
+        \App\Models\Role::firstOrCreate(['name' => 'Division Head']);
+        $bdhPos = Position::create(['name' => 'Business Division Head', 'code' => 'BDH-PKJ', 'level' => 0]);
+        $divPos = Position::create(['name' => 'Division Head', 'code' => 'DIV-PGN', 'level' => 0]);
+
+        $bdhUser = User::factory()->create(['name' => 'BDH Perkasa', 'signature_type' => 'draw', 'signature_data' => 'data:image/png;base64,iVBORw0KGgo=']);
+        $bdhUser->assignRole('Division Head');
+        Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $bdhPos->id,
+            'user_id' => $bdhUser->id,
+            'name' => 'BDH Perkasa',
+            'identity_number' => 'EMP-BDH-OTR',
+        ]);
+
+        $pgnOrg = Organization::create(['name' => 'PT PGN', 'code' => 'PGN']);
+        $divUser = User::factory()->create(['name' => 'Div Head PGN', 'signature_type' => 'draw', 'signature_data' => 'data:image/png;base64,iVBORw0KGgo=']);
+        $divUser->assignRole('Division Head');
+        Employee::create([
+            'organization_id' => $pgnOrg->id,
+            'department_id' => $dept->id,
+            'position_id' => $divPos->id,
+            'user_id' => $divUser->id,
+            'name' => 'Div Head PGN',
+            'identity_number' => 'EMP-DIV-OTR',
+        ]);
+
+        // HR melihat menu Keuangan Rekap Lembur dan bisa mengajukan rekap
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        $this->actingAs($hrUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeRecapResource::shouldRegisterNavigation());
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeRecapResource\Pages\ListOvertimeRecaps::class)
+            ->assertTableActionVisible('submit_recap', $recap)
+            ->callTableAction('submit_recap', $recap)
+            ->assertNotified('Rekap Diajukan');
+
+        $recap->refresh();
+        $this->assertSame('pending', $recap->status);
+
+        $approval = \App\Models\ApprovalRequest::where('document_type', \App\Models\OvertimeRecap::class)
+            ->where('document_id', $recap->id)
+            ->firstOrFail();
+        $this->assertSame('pending', $approval->status);
+
+        // Tahap 1: Manager menyetujui -> status tetap pending menunggu Division Head Perkasa (tidak otomatis disetujui BDH)
+        $this->actingAs($mgrUser);
+        $this->assertSame('1', \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getNavigationBadge());
+        $this->assertSame(1, \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery()->count());
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeRecapResource\Pages\ViewOvertimeRecap::class, ['record' => $recap->id])
+            ->assertActionVisible('approve_recap')
+            ->callAction('approve_recap', data: ['notes' => 'Disetujui Manajer'])
+            ->assertNotified('Rekap Disetujui & Ditandatangani');
+
+        $this->assertSame('pending', $recap->fresh()->status);
+        $this->assertSame('pending', $approval->fresh()->status);
+        $this->assertSame(
+            \App\Services\Approval\Resolvers\BusinessDivisionHeadAuthorityResolver::class,
+            $approval->fresh()->currentStep()?->policyStep?->resolver_class
+        );
+
+        // Tahap 2: Division Head Perkasa (BDH) menyetujui -> status tetap pending menunggu Division Head PGN
+        $this->actingAs($bdhUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny());
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeRecapResource\Pages\ViewOvertimeRecap::class, ['record' => $recap->id])
+            ->assertActionVisible('approve_recap')
+            ->callAction('approve_recap', data: ['notes' => 'Disetujui Perkasa'])
+            ->assertNotified('Rekap Disetujui & Ditandatangani');
+
+        $this->assertSame('pending', $approval->fresh()->status);
+        $this->assertSame(
+            \App\Services\Approval\Resolvers\DivisionHeadAuthorityResolver::class,
+            $approval->fresh()->currentStep()?->policyStep?->resolver_class
+        );
+
+        // Tahap 3: Division Head PGN menyetujui -> disetujui sepenuhnya
+        $this->actingAs($divUser);
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeRecapResource\Pages\ViewOvertimeRecap::class, ['record' => $recap->id])
+            ->assertActionVisible('approve_recap')
+            ->callAction('approve_recap', data: ['notes' => 'Disetujui PGN'])
+            ->assertNotified('Rekap Disetujui & Ditandatangani');
+
+        $this->assertSame('approved', $recap->fresh()->status);
+        $this->assertSame('approved', $approval->fresh()->status);
+    }
+
+    public function test_hr_can_edit_overtime_order_before_manager_approval_and_cannot_after(): void
+    {
+        foreach (['HR', 'Manager', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+
+        $org = \App\Models\Organization::first() ?? \App\Models\Organization::create(['code' => 'PKJ', 'name' => 'PT Perkasa']);
+        $dept = \App\Models\Department::create(['organization_id' => $org->id, 'code' => 'OPS-EDIT', 'name' => 'Operasional Edit']);
+        $area = \App\Models\WorkArea::create(['code' => 'AREA-EDIT', 'name' => 'Area Edit', 'department_id' => $dept->id]);
+        $hrPos = \App\Models\Position::create(['code' => 'HR-OP', 'name' => 'HR Operation', 'level' => 3]);
+        $mgrPos = \App\Models\Position::create(['code' => 'MGR', 'name' => 'Manajer Area', 'level' => 1]);
+        $staffPos = \App\Models\Position::create(['code' => 'STAFF', 'name' => 'Staff', 'level' => 4]);
+
+        $hr1 = User::factory()->create(['name' => 'HR Pembuat']);
+        $hr1->assignRole('HR');
+        Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $hr1->id,
+            'name' => 'HR Pembuat',
+            'identity_number' => 'HR-ED-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $hrPos->id,
+        ]);
+
+        $hr2 = User::factory()->create(['name' => 'HR Editor']);
+        $hr2->assignRole('HR');
+        Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $hr2->id,
+            'name' => 'HR Editor',
+            'identity_number' => 'HR-ED-02',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $hrPos->id,
+        ]);
+
+        $mgrUser = User::factory()->create(['name' => 'Manager Edit', 'signature_type' => 'draw', 'signature_data' => $this->dummyPng]);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $mgrUser->id,
+            'name' => 'Manager Edit',
+            'identity_number' => 'MGR-ED-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $mgrPos->id,
+        ]);
+        $area->update(['coordinator_employee_id' => $mgrEmp->id]);
+
+        $workerUser = User::factory()->create(['name' => 'Worker Edit']);
+        $workerUser->assignRole('Staff');
+        $worker = Employee::create([
+            'organization_id' => $org->id,
+            'user_id' => $workerUser->id,
+            'name' => 'Worker Edit',
+            'identity_number' => 'STF-ED-01',
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+            'overtime_work_mode' => 'shift',
+        ]);
+
+        $order = OvertimeOrder::create([
+            'employee_id' => $worker->id,
+            'creator_user_id' => $hr1->id,
+            'satuan_kerja' => $dept->name,
+            'location_city' => 'Jakarta',
+            'overtime_date' => '2026-04-06',
+            'command_date' => '2026-04-05',
+            'overtime_type' => 'Biasa',
+            'work_mode' => 'non_shift',
+            'is_shift_day_off' => false,
+            'start_time' => '08:00',
+            'end_time' => '10:00',
+            'planned_hours' => 2.0,
+            'work_description' => 'Backup awal',
+            'command_status' => 'draft',
+            'report_status' => 'not_submitted',
+            'status' => 'draft',
+        ]);
+
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        $this->actingAs($hr2);
+
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order));
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order));
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\EditOvertimeOrder::class, ['record' => $order->getKey()])
+            ->assertActionVisible('back')
+            ->fillForm([
+                'day_type' => 'L',
+                'start_time' => '08:00',
+                'end_time' => '16:00',
+                'work_description' => 'Backup Firman Cuti (Update)',
+                'compliance_override_reason' => 'Menggantikan jadwal non-shift pada hari off shift',
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $order->refresh();
+        $this->assertSame(8.0, (float) $order->planned_hours);
+        $this->assertSame('L', $order->day_type);
+        $this->assertSame(16.0, (float) $order->multiplier);
+        $this->assertSame(529942.2, (float) $order->overtime_pay);
+
+        // Setelah diajukan (command_pending), HR tidak lagi dapat mengubah maupun menghapus pengajuan
+        app(\App\Services\Overtime\OvertimeWorkflowService::class)->submitCommand($order);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order->fresh()));
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order->fresh()));
+
+        // Setelah Manajer menyetujui Bagian A, HR tetap tidak dapat mengubah pengajuan
+        app(\App\Services\Overtime\OvertimeWorkflowService::class)->approveCommand($order->fresh(), $mgrEmp, 'OK');
+        $this->actingAs($hr2);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order->fresh()));
+    }
+
+    public function test_manager_and_supervisor_cannot_access_dokumen_lembur_when_setting_is_hr_only(): void
+    {
+        foreach (['HR', 'Manager', 'Supervisor', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+
+        $org = \App\Models\Organization::first() ?? \App\Models\Organization::create(['code' => 'PKJ', 'name' => 'PT Perkasa']);
+        $dept = \App\Models\Department::create(['organization_id' => $org->id, 'code' => 'OPS-ACL', 'name' => 'Operasional ACL']);
+        $area = \App\Models\WorkArea::create(['code' => 'AREA-ACL', 'name' => 'Area ACL', 'department_id' => $dept->id]);
+        $hrPos = \App\Models\Position::create(['code' => 'HR-OP', 'name' => 'HR Operation', 'level' => 3]);
+        $mgrPos = \App\Models\Position::create(['code' => 'MGR', 'name' => 'Manajer Area', 'level' => 1]);
+        $spvPos = \App\Models\Position::create(['code' => 'SPV', 'name' => 'Supervisor', 'level' => 2]);
+        $staffPos = \App\Models\Position::create(['code' => 'STAFF', 'name' => 'Staff', 'level' => 4]);
+
+        \App\Models\OvertimeSetting::current()->update([
+            'allowed_creator_roles' => ['HR'],
+        ]);
+
+        $hrUser = User::factory()->create(['name' => 'HR ACL']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'organization_id' => $org->id, 'user_id' => $hrUser->id, 'name' => 'HR ACL',
+            'identity_number' => 'HR-ACL-01', 'department_id' => $dept->id, 'work_area_id' => $area->id, 'position_id' => $hrPos->id,
+        ]);
+
+        $mgrUser = User::factory()->create(['name' => 'Mgr ACL']);
+        $mgrUser->assignRole('Manager');
+        Employee::create([
+            'organization_id' => $org->id, 'user_id' => $mgrUser->id, 'name' => 'Mgr ACL',
+            'identity_number' => 'MGR-ACL-01', 'department_id' => $dept->id, 'work_area_id' => $area->id, 'position_id' => $mgrPos->id,
+        ]);
+
+        $spvUser = User::factory()->create(['name' => 'Spv ACL']);
+        $spvUser->assignRole('Supervisor');
+        Employee::create([
+            'organization_id' => $org->id, 'user_id' => $spvUser->id, 'name' => 'Spv ACL',
+            'identity_number' => 'SPV-ACL-01', 'department_id' => $dept->id, 'work_area_id' => $area->id, 'position_id' => $spvPos->id,
+        ]);
+
+        $staffUser = User::factory()->create(['name' => 'Staff ACL']);
+        $staffUser->assignRole('Staff');
+        $staffEmp = Employee::create([
+            'organization_id' => $org->id, 'user_id' => $staffUser->id, 'name' => 'Staff ACL',
+            'identity_number' => 'STF-ACL-01', 'department_id' => $dept->id, 'work_area_id' => $area->id, 'position_id' => $staffPos->id,
+        ]);
+
+        $order = OvertimeOrder::create([
+            'employee_id' => $staffEmp->id,
+            'creator_user_id' => $hrUser->id,
+            'satuan_kerja' => $dept->name,
+            'overtime_date' => '2026-04-06',
+            'command_date' => '2026-04-05',
+            'overtime_type' => 'Biasa',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'planned_hours' => 2.0,
+            'work_description' => 'Test ACL',
+            'command_status' => 'pending',
+            'report_status' => 'not_submitted',
+            'status' => 'command_pending',
+        ]);
+
+        // HR tetap dapat mengakses menu Dokumen -> Lembur
+        $this->actingAs($hrUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::shouldRegisterNavigation());
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canViewAny());
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canCreate());
+
+        // Manager & Supervisor tidak boleh mengakses menu Dokumen -> Lembur saat wewenang hanya HR
+        $this->actingAs($mgrUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::shouldRegisterNavigation());
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canViewAny());
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canCreate());
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canView($order)); // Tetap bisa review dari Persetujuan Lembur
+
+        $this->actingAs($spvUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::shouldRegisterNavigation());
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canViewAny());
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canCreate());
+
+        // Staff tetap bisa melihat SPKL miliknya untuk laporan Bagian B
+        $this->actingAs($staffUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::shouldRegisterNavigation());
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canViewAny());
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canCreate());
+    }
+
+    public function test_overtime_order_saves_as_draft_first_and_submits_via_ajukan_button(): void
+    {
+        foreach (['HR', 'Manager', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $area = \App\Models\WorkArea::create(['department_id' => $dept->id, 'name' => 'Area Jakarta', 'code' => 'JKT']);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Lembur', 'email' => 'hr.ot@motiva.test']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'user_id' => $hrUser->id,
+            'name' => 'HR Lembur',
+            'identity_number' => 'EMP-HR-OT',
+        ]);
+
+        $mgrUser = User::factory()->create(['name' => 'Manajer Lembur', 'email' => 'mgr.ot@motiva.test']);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $mgrPos->id,
+            'user_id' => $mgrUser->id,
+            'name' => 'Manajer Lembur',
+            'identity_number' => 'EMP-MGR-OT',
+        ]);
+
+        $worker = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $mgrEmp->id,
+            'name' => 'Pekerja Lembur',
+            'identity_number' => 'EMP-WRK-OT',
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+        ]);
+
+        $this->actingAs($hrUser);
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\CreateOvertimeOrder::class)
+            ->fillForm([
+                'employee_id' => $worker->id,
+                'satuan_kerja' => 'Operasional',
+                'command_date' => '2026-12-03',
+                'overtime_date' => '2026-12-03',
+                'start_time' => '18:00',
+                'end_time' => '21:00',
+                'work_description' => 'Backup server',
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $order = OvertimeOrder::where('employee_id', $worker->id)->latest('id')->firstOrFail();
+        $this->assertSame('draft', $order->status);
+        $this->assertSame('draft', $order->command_status);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order));
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order));
+        \Illuminate\Support\Facades\Notification::assertNothingSent();
+
+        // Klik tombol Ajukan dari tabel -> status menjadi command_pending & email terkirim ke Manajer
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\ListOvertimeOrders::class)
+            ->assertTableActionVisible('submit_command', $order)
+            ->assertTableActionVisible('edit', $order)
+            ->assertTableActionVisible('delete', $order)
+            ->callTableAction('submit_command', $order)
+            ->assertNotified('Perintah Lembur Diajukan');
+
+        $order->refresh();
+        $this->assertSame('command_pending', $order->status);
+        $this->assertSame('pending', $order->command_status);
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order));
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order));
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeOrderResource\Pages\ListOvertimeOrders::class)
+            ->assertTableActionHidden('edit', $order)
+            ->assertTableActionHidden('delete', $order);
+        \Illuminate\Support\Facades\Notification::assertSentTo($mgrUser, \App\Notifications\ApprovalStatusNotification::class);
+
+        // Setelah disetujui Manajer: tidak bisa edit maupun hapus
+        app(\App\Services\Overtime\OvertimeWorkflowService::class)->approveCommand($order, $mgrEmp, 'OK');
+        $order->refresh();
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order));
+        $this->assertFalse(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order));
+
+        // Jika ditolak Manajer: bisa edit dan hapus kembali
+        $order->update(['command_status' => 'rejected', 'status' => 'rejected']);
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canEdit($order));
+        $this->assertTrue(\App\Filament\Admin\Resources\OvertimeOrderResource::canDelete($order));
+    }
+
+    public function test_manager_can_bulk_approve_overtime_orders_with_setujui_semua(): void
+    {
+        foreach (['HR', 'Manager', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $area = \App\Models\WorkArea::create(['department_id' => $dept->id, 'name' => 'Area Jakarta', 'code' => 'JKT']);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+
+        $mgrUser = User::factory()->create([
+            'name' => 'Manajer Bulk',
+            'email' => 'mgr.bulk@motiva.test',
+            'signature_type' => 'draw',
+            'signature_data' => 'data:image/png;base64,iVBORw0KGgo=',
+        ]);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $mgrPos->id,
+            'user_id' => $mgrUser->id,
+            'name' => 'Manajer Bulk',
+            'identity_number' => 'EMP-MGR-BLK',
+        ]);
+
+        $worker = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $mgrEmp->id,
+            'name' => 'Pekerja Bulk',
+            'identity_number' => 'EMP-WRK-BLK',
+            'base_salary' => 5730000,
+            'position_allowance' => 900000,
+        ]);
+
+        $workflow = app(\App\Services\Overtime\OvertimeWorkflowService::class);
+        $reqs = [];
+        foreach (['2026-12-04', '2026-12-05'] as $date) {
+            $order = OvertimeOrder::create([
+                'employee_id' => $worker->id,
+                'satuan_kerja' => 'Operasional',
+                'command_date' => $date,
+                'overtime_date' => $date,
+                'start_time' => '18:00',
+                'end_time' => '20:00',
+                'planned_hours' => 2,
+                'work_description' => 'Lembur bulk',
+                'command_status' => 'draft',
+                'report_status' => 'not_submitted',
+                'status' => 'draft',
+            ]);
+            $reqs[] = $workflow->submitCommand($order);
+        }
+
+        $this->actingAs($mgrUser);
+
+        Livewire::test(\App\Filament\Admin\Resources\OvertimeApprovalResource\Pages\ListOvertimeApprovals::class)
+            ->assertTableBulkActionVisible('bulk_approve')
+            ->callTableBulkAction('bulk_approve', $reqs, ['notes' => 'Disetujui massal'])
+            ->assertNotified('2 Pengajuan Lembur Disetujui');
+
+        foreach ($reqs as $req) {
+            $this->assertSame('approved', $req->fresh()->status);
+            $this->assertSame('approved', $req->document->fresh()->command_status);
+        }
     }
 }

@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class OvertimeSetting extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'allowed_creator_roles',
         'fs_number',

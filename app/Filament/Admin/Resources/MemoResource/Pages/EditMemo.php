@@ -3,11 +3,14 @@
 namespace App\Filament\Admin\Resources\MemoResource\Pages;
 
 use App\Filament\Admin\Resources\MemoResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
 
 class EditMemo extends EditRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = MemoResource::class;
 
     protected static ?string $title = 'Ubah Memo';
@@ -15,6 +18,7 @@ class EditMemo extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
+            $this->backHeaderAction(),
             Actions\DeleteAction::make('delete')
                 ->label('Hapus')
                 ->icon('heroicon-o-trash')
@@ -27,25 +31,16 @@ class EditMemo extends EditRecord
                     : 'Hapus Dokumen Memo?')
                 ->modalDescription(fn (): string => $this->getRecord()->status === 'approved'
                     ? 'Memo ini telah disetujui (Approved). Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait. Wajib sertakan alasan penghapusan di bawah ini.'
-                    : 'Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait (jika ada).')
-                ->modalSubmitActionLabel(fn (): string => $this->getRecord()->status === 'approved'
-                    ? 'Ya, Hapus'
-                    : 'Ya, Hapus')
-                ->form(fn (): array => $this->getRecord()->status === 'approved'
-                    ? [
-                        \Filament\Forms\Components\Textarea::make('deletion_reason')
-                            ->label('Alasan Penghapusan Memo')
-                            ->placeholder('Wajib diisi: Jelaskan secara rinci alasan penghapusan Memo yang sudah disetujui ini...')
-                            ->required()
-                            ->minLength(5)
-                            ->rows(3),
-                    ]
-                    : [
-                        \Filament\Forms\Components\Textarea::make('deletion_reason')
-                            ->label('Alasan Penghapusan Memo (Audit Trail)')
-                            ->placeholder('Opsional: Tambahkan catatan/alasan penghapusan untuk Audit Trail...')
-                            ->rows(2),
-                    ])
+                    : 'Menghapus Memo ini akan otomatis menghapus form pengajuan dan biaya SPPD terkait (jika ada). Wajib sertakan alasan penghapusan di bawah ini.')
+                ->modalSubmitActionLabel('Ya, Hapus')
+                ->form([
+                    \Filament\Forms\Components\Textarea::make('deletion_reason')
+                        ->label('Alasan Penghapusan Memo')
+                        ->placeholder('Wajib diisi: Jelaskan alasan penghapusan Memo ini (minimal 5 karakter)...')
+                        ->required()
+                        ->minLength(5)
+                        ->rows(3),
+                ])
                 ->action(function (array $data): void {
                     /** @var \App\Models\Memo $record */
                     $record = $this->getRecord();

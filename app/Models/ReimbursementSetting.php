@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class ReimbursementSetting extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'transport_service_fee_percent',
         'transport_manfee_percent',

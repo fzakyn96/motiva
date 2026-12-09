@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class Employee extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'user_id',
         'organization_id',
@@ -66,6 +70,28 @@ class Employee extends Model
                 });
                 $memo->delete();
             });
+        });
+
+        static::updated(function (Employee $employee): void {
+            if (! $employee->wasChanged(['base_salary', 'position_allowance', 'overtime_work_mode'])) {
+                return;
+            }
+
+            $calculator = app(\App\Services\Overtime\OvertimeCalculatorService::class);
+            \App\Models\OvertimeOrder::where('employee_id', $employee->id)
+                ->where('status', '!=', 'approved')
+                ->where('report_status', '!=', 'not_submitted')
+                ->get()
+                ->each(function (\App\Models\OvertimeOrder $order) use ($calculator, $employee): void {
+                    $calc = $calculator->calculateOrder($order, $employee);
+                    $order->update([
+                        'day_type' => $calc['day_type'],
+                        'actual_hours' => $calc['actual_hours'],
+                        'hourly_tariff' => $calc['hourly_tariff'],
+                        'multiplier' => $calc['multiplier'],
+                        'overtime_pay' => $calc['overtime_pay'],
+                    ]);
+                });
         });
 
         static::deleted(function (Employee $employee) {
@@ -145,32 +171,41 @@ class Employee extends Model
         if ($doc instanceof Memo) {
             $doc->loadMissing('creator');
             if ($doc->creator?->work_area_id) {
-                $areaIds[] = (int) $doc->creator->work_area_id;
+                $areaIds[] = (string) $doc->creator->work_area_id;
             }
             if (! empty($doc->participants) && is_array($doc->participants)) {
                 $participantAreas = static::whereIn('id', $doc->participants)
                     ->whereNotNull('work_area_id')
                     ->pluck('work_area_id')
-                    ->map(fn ($id) => (int) $id)
+                    ->map(fn ($id) => strtolower((string) $id))
                     ->all();
                 $areaIds = array_merge($areaIds, $participantAreas);
             }
         } elseif ($doc instanceof Sppd) {
             $doc->loadMissing('employee');
             if ($doc->employee?->work_area_id) {
-                $areaIds[] = (int) $doc->employee->work_area_id;
+                $areaIds[] = (string) $doc->employee->work_area_id;
             }
         } elseif ($doc instanceof SppdCost) {
             $doc->loadMissing('sppd.employee');
             if ($doc->sppd?->employee?->work_area_id) {
-                $areaIds[] = (int) $doc->sppd->employee->work_area_id;
+                $areaIds[] = (string) $doc->sppd->employee->work_area_id;
             }
         } elseif ($doc instanceof TransportAccommodationRecap || $doc instanceof OfficialTravelRecap) {
             $areaIds = BusinessTrip::resolveInvolvedWorkAreaIdsForRecap($doc);
+        } elseif ($doc instanceof OvertimeRecap) {
+            $doc->loadMissing('items.employee');
+            $areaIds = $doc->items
+                ->map(fn ($item) => $item->employee?->work_area_id)
+                ->filter()
+                ->map(fn ($id) => (int) $id)
+                ->unique()
+                ->values()
+                ->all();
         }
 
         if (empty($areaIds) && $request->requester?->work_area_id) {
-            $areaIds[] = (int) $request->requester->work_area_id;
+            $areaIds[] = (string) $request->requester->work_area_id;
         }
 
         $areaIds = array_values(array_unique(array_filter($areaIds)));
@@ -189,7 +224,7 @@ class Employee extends Model
             }
         }
 
-        return in_array((int) $this->work_area_id, $areaIds, true);
+        return in_array((string) $this->work_area_id, $areaIds, true);
     }
 
     public function manager()

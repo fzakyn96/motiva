@@ -34,8 +34,12 @@ class MemoPolicy
 
     public function update(User $user, Memo $memo): bool
     {
-        if ($user->hasAnyRole(['Admin', 'Superadmin', 'HR'])) {
+        if ($user->hasAnyRole(['Admin', 'Superadmin'])) {
             return true;
+        }
+
+        if ($user->hasRole('HR')) {
+            return in_array($memo->status, ['draft', 'rejected'], true);
         }
 
         if (SppdSetting::current()->canUserCreateMemo($user)) {
@@ -47,12 +51,20 @@ class MemoPolicy
 
     /**
      * Determine whether the user can delete the model.
-     * HR dan Superadmin boleh menghapus Memo (termasuk yang sudah disetujui dengan alasan audit log).
+     * Superadmin/Admin boleh menghapus Memo apa pun; HR hanya boleh menghapus Memo berstatus draft atau rejected.
      * Staff tidak diizinkan menghapus Memo.
      */
     public function delete(User $user, Memo $memo): bool
     {
-        return $user->hasAnyRole(['Admin', 'Superadmin', 'HR']);
+        if ($user->hasAnyRole(['Admin', 'Superadmin'])) {
+            return true;
+        }
+
+        if ($user->hasRole('HR')) {
+            return in_array($memo->status, ['draft', 'rejected'], true);
+        }
+
+        return false;
     }
 
     /**

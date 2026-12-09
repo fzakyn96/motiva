@@ -12,8 +12,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('memo_logs', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('memo_id')->nullable()->index();
+            $table->uuid('id')->primary();
+            $table->uuid('memo_id')->nullable()->index();
             $table->string('nomor_memo')->nullable()->index();
             $table->string('title')->nullable();
             $table->string('agenda')->nullable();
@@ -24,7 +24,7 @@ return new class extends Migration
             $table->string('memo_status')->default('approved');
             $table->string('action')->default('deleted_approved_memo');
             $table->text('deletion_reason');
-            $table->unsignedBigInteger('deleted_by_user_id')->nullable()->index();
+            $table->uuid('deleted_by_user_id')->nullable()->index();
             $table->string('deleted_by_name');
             $table->string('deleted_by_role')->nullable();
             $table->json('memo_snapshot')->nullable();

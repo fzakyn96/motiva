@@ -3,11 +3,14 @@
 namespace App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages;
 
 use App\Filament\Admin\Resources\OfficialTravelRecapResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
 
 class EditOfficialTravelRecap extends EditRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = OfficialTravelRecapResource::class;
 
     protected function getHeaderActions(): array
@@ -21,6 +24,7 @@ class EditOfficialTravelRecap extends EditRecord
                 ->openUrlInNewTab(),
             Actions\DeleteAction::make()
                 ->label('Hapus'),
+            $this->backHeaderAction(),
         ];
     }
 

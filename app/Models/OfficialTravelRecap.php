@@ -2,12 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class OfficialTravelRecap extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'recap_number',
         'department_id',
@@ -226,7 +230,7 @@ class OfficialTravelRecap extends Model
         $this->saveQuietly();
     }
 
-    public static function syncForMonth(int $month, int $year, ?int $creatorId = null, ?int $workAreaId = null): ?self
+    public static function syncForMonth(int $month, int $year, ?string $creatorId = null, ?string $workAreaId = null): ?self
     {
         $start = \Carbon\Carbon::create($year, $month, 1)->startOfDay();
         $end = $start->copy()->endOfMonth()->endOfDay();
@@ -361,7 +365,7 @@ class OfficialTravelRecap extends Model
     /**
      * @return array{months: int, items: int}
      */
-    public static function syncAllMissingMonths(?int $creatorId = null, ?int $workAreaId = null): array
+    public static function syncAllMissingMonths(?string $creatorId = null, ?string $workAreaId = null): array
     {
         $syncedCostIds = OfficialTravelRecapItem::whereNotNull('sppd_cost_id')
             ->when($workAreaId, fn ($q) => $q->whereHas('sppd.employee', fn ($eq) => $eq->where('work_area_id', $workAreaId)))

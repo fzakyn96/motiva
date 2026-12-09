@@ -179,7 +179,7 @@
             <td class="lbl">Jenis Kerja Lembur</td>
             <td class="sep">:</td>
             <td>
-                <span style="display: inline-block; width: 110px; border-bottom: 1px solid #000;">&nbsp;</span>
+                <!-- <span style="display: inline-block; width: 110px; border-bottom: 1px solid #000;">&nbsp;</span> -->
                 Biasa <span class="chk-box">{{ $isBiasa ? '✔' : '' }}</span>
                 Emergency <span class="chk-box">{{ $isEmergency ? '✔' : '' }}</span>
             </td>
@@ -224,7 +224,7 @@
             <td class="lbl">Jenis Kerja Lembur</td>
             <td class="sep">:</td>
             <td>
-                <span style="display: inline-block; width: 110px; border-bottom: 1px solid #000;">&nbsp;</span>
+                <!-- <span style="display: inline-block; width: 110px; border-bottom: 1px solid #000;">&nbsp;</span> -->
                 Biasa <span class="chk-box">{{ $isBiasa ? '✔' : '' }}</span>
                 Emergency <span class="chk-box">{{ $isEmergency ? '✔' : '' }}</span>
             </td>

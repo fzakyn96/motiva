@@ -10,7 +10,7 @@ return new class extends Migration
     {
         if (! Schema::hasTable('national_holidays')) {
             Schema::create('national_holidays', function (Blueprint $table): void {
-                $table->id();
+                $table->uuid('id')->primary();
                 $table->date('holiday_date')->unique();
                 $table->string('name');
                 $table->boolean('is_active')->default(true);
@@ -84,13 +84,13 @@ return new class extends Migration
 
         if (! Schema::hasTable('overtime_recaps')) {
             Schema::create('overtime_recaps', function (Blueprint $table): void {
-                $table->id();
+                $table->uuid('id')->primary();
                 $table->string('recap_number')->nullable();
                 $table->unsignedTinyInteger('period_month');
                 $table->unsignedSmallInteger('period_year');
                 $table->string('title');
-                $table->foreignId('department_id')->nullable()->constrained('departments')->noActionOnDelete();
-                $table->foreignId('creator_id')->nullable()->constrained('users')->noActionOnDelete();
+                $table->foreignUuid('department_id')->nullable()->constrained('departments')->noActionOnDelete();
+                $table->foreignUuid('creator_id')->nullable()->constrained('users')->noActionOnDelete();
                 $table->decimal('total_shift_amount', 15, 2)->default(0);
                 $table->decimal('total_non_shift_amount', 15, 2)->default(0);
                 $table->decimal('grand_total', 15, 2)->default(0);
@@ -102,9 +102,9 @@ return new class extends Migration
 
         if (! Schema::hasTable('overtime_recap_items')) {
             Schema::create('overtime_recap_items', function (Blueprint $table): void {
-                $table->id();
-                $table->foreignId('overtime_recap_id')->constrained('overtime_recaps')->cascadeOnDelete();
-                $table->foreignId('employee_id')->constrained('employees')->noActionOnDelete();
+                $table->uuid('id')->primary();
+                $table->foreignUuid('overtime_recap_id')->constrained('overtime_recaps')->cascadeOnDelete();
+                $table->foreignUuid('employee_id')->constrained('employees')->noActionOnDelete();
                 $table->decimal('shift_hours', 8, 2)->default(0);
                 $table->decimal('shift_amount', 15, 2)->default(0);
                 $table->decimal('non_shift_hours', 8, 2)->default(0);

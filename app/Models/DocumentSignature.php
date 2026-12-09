@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class DocumentSignature extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'token',
         'document_type',

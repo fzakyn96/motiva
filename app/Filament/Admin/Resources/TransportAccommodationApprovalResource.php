@@ -27,7 +27,7 @@ class TransportAccommodationApprovalResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Persetujuan Rekap Tiket & Akomodasi';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 4;
 
     public static function canViewAny(): bool
     {

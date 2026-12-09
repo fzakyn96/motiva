@@ -142,7 +142,7 @@
         if ($d['isStaff'] && \App\Filament\Admin\Resources\OvertimeOrderResource::canViewAny()) {
             $staffActions[] = [
                 'label' => 'Lembur Saya (SPKL)',
-                'badge' => $d['awaitingOvertimeReportForStaff'] > 0 ? $d['awaitingOvertimeReportForStaff'] . ' Isi Bag. B' : null,
+                'badge' => $d['awaitingOvertimeReportForStaff'] > 0 ? $d['awaitingOvertimeReportForStaff'] . '' : null,
                 'href' => \App\Filament\Admin\Resources\OvertimeOrderResource::getUrl('index'),
                 'icon' => 'heroicon-o-clock',
                 'tone' => $d['awaitingOvertimeReportForStaff'] > 0 ? 'amber' : 'indigo',

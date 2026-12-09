@@ -26,7 +26,7 @@ class OvertimePrintController extends Controller
                 abort(401);
             }
 
-            if (! $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Supervisor']) && (int) $order->employee?->user_id !== (int) $user->id) {
+            if (! $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Supervisor']) && (string) $order->employee?->user_id !== (string) $user->id) {
                 abort(403, 'Akses formulir kerja lembur tidak diizinkan.');
             }
 
@@ -35,7 +35,7 @@ class OvertimePrintController extends Controller
                 && ! $user->hasAnyRole(['Superadmin', 'Admin'])
                 && $user->employee?->work_area_id
                 && $order->employee?->work_area_id
-                && (int) $order->employee->work_area_id !== (int) $user->employee->work_area_id
+                && (string) $order->employee->work_area_id !== (string) $user->employee->work_area_id
             ) {
                 abort(403, 'Akses formulir kerja lembur area kerja lain tidak diizinkan.');
             }

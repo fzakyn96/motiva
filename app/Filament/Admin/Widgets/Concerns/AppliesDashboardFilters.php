@@ -51,8 +51,8 @@ trait AppliesDashboardFilters
         $periodYear = max(2020, min(2040, (int) ($filters['period_year'] ?? now()->year)));
 
         $selectedWorkAreaId = $isAllAccess && ! empty($filters['work_area_id'])
-            ? (int) $filters['work_area_id']
-            : (! $isAllAccess && $employee?->work_area_id ? (int) $employee->work_area_id : null);
+            ? (string) $filters['work_area_id']
+            : (! $isAllAccess && $employee?->work_area_id ? (string) $employee->work_area_id : null);
 
         $workAreaName = $selectedWorkAreaId ? WorkArea::where('id', $selectedWorkAreaId)->value('name') : null;
 

@@ -3,12 +3,15 @@
 namespace App\Filament\Admin\Resources\SppdResource\Pages;
 
 use App\Filament\Admin\Resources\SppdResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use App\Models\Employee;
 use App\Models\Sppd;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateSppd extends CreateRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = SppdResource::class;
 
     protected static bool $canCreateAnother = false;

@@ -12,9 +12,9 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sppd_logs', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('memo_log_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_id')->nullable()->index();
+            $table->uuid('id')->primary();
+            $table->uuid('memo_log_id')->nullable()->index();
+            $table->uuid('sppd_id')->nullable()->index();
             $table->string('sppd_number')->nullable()->index();
             $table->string('nomor_memo')->nullable();
             $table->string('employee_name')->nullable();
@@ -26,7 +26,7 @@ return new class extends Migration
             $table->string('sppd_status')->default('draft');
             $table->string('action')->default('deleted_via_memo');
             $table->text('deletion_reason');
-            $table->unsignedBigInteger('deleted_by_user_id')->nullable()->index();
+            $table->uuid('deleted_by_user_id')->nullable()->index();
             $table->string('deleted_by_name');
             $table->string('deleted_by_role')->nullable();
             $table->json('sppd_snapshot')->nullable();
@@ -34,11 +34,11 @@ return new class extends Migration
         });
 
         Schema::create('sppd_cost_logs', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('memo_log_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_log_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_cost_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_id')->nullable()->index();
+            $table->uuid('id')->primary();
+            $table->uuid('memo_log_id')->nullable()->index();
+            $table->uuid('sppd_log_id')->nullable()->index();
+            $table->uuid('sppd_cost_id')->nullable()->index();
+            $table->uuid('sppd_id')->nullable()->index();
             $table->string('sppd_number')->nullable()->index();
             $table->string('nomor_memo')->nullable();
             $table->string('employee_name')->nullable();
@@ -51,7 +51,7 @@ return new class extends Migration
             $table->decimal('total_cost', 15, 2)->default(0);
             $table->string('action')->default('deleted_via_memo');
             $table->text('deletion_reason');
-            $table->unsignedBigInteger('deleted_by_user_id')->nullable()->index();
+            $table->uuid('deleted_by_user_id')->nullable()->index();
             $table->string('deleted_by_name');
             $table->string('deleted_by_role')->nullable();
             $table->json('cost_snapshot')->nullable();
@@ -59,11 +59,11 @@ return new class extends Migration
         });
 
         Schema::create('reimbursement_logs', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('memo_log_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_log_id')->nullable()->index();
-            $table->unsignedBigInteger('reimbursement_id')->nullable()->index();
-            $table->unsignedBigInteger('sppd_id')->nullable()->index();
+            $table->uuid('id')->primary();
+            $table->uuid('memo_log_id')->nullable()->index();
+            $table->uuid('sppd_log_id')->nullable()->index();
+            $table->uuid('reimbursement_id')->nullable()->index();
+            $table->uuid('sppd_id')->nullable()->index();
             $table->string('reimbursement_number')->nullable()->index();
             $table->string('sppd_number')->nullable()->index();
             $table->string('nomor_memo')->nullable();
@@ -76,7 +76,7 @@ return new class extends Migration
             $table->string('reimbursement_status')->default('draft');
             $table->string('action')->default('deleted_via_memo');
             $table->text('deletion_reason');
-            $table->unsignedBigInteger('deleted_by_user_id')->nullable()->index();
+            $table->uuid('deleted_by_user_id')->nullable()->index();
             $table->string('deleted_by_name');
             $table->string('deleted_by_role')->nullable();
             $table->json('reimbursement_snapshot')->nullable();

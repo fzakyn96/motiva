@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class SppdSetting extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'form_filler_role',
         'allowed_memo_creator_roles',

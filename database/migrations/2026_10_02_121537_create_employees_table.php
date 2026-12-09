@@ -12,15 +12,19 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('employees', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->nullable()->constrained();
-            $table->foreignId('organization_id')->constrained();
-            $table->foreignId('department_id')->constrained();
-            $table->foreignId('position_id')->constrained();
-            $table->foreignId('manager_id')->nullable()->constrained('employees');
+            $table->uuid('id')->primary();
+            $table->foreignUuid('user_id')->nullable()->constrained();
+            $table->foreignUuid('organization_id')->constrained();
+            $table->foreignUuid('department_id')->constrained();
+            $table->foreignUuid('position_id')->constrained();
+            $table->foreignUuid('manager_id')->nullable();
             $table->string('name');
             $table->string('identity_number')->unique();
             $table->timestamps();
+        });
+
+        Schema::table('employees', function (Blueprint $table) {
+            $table->foreign('manager_id')->references('id')->on('employees');
         });
     }
 

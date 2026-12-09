@@ -7,7 +7,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
-use Spatie\Permission\Models\Role;
+use App\Models\Role;
 
 class SampleUsersSeeder extends Seeder
 {

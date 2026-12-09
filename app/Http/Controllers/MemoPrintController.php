@@ -17,7 +17,7 @@ class MemoPrintController extends Controller
             abort_if(! $user || ($user->hasRole('Staff') && ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager'])), 403);
             if ($user->hasRole('HR') && ! $user->hasAnyRole(['Superadmin', 'Admin']) && $user->employee?->work_area_id) {
                 $memo->loadMissing('creator');
-                if ($memo->creator?->work_area_id && (int) $memo->creator->work_area_id !== (int) $user->employee->work_area_id) {
+                if ($memo->creator?->work_area_id && (string) $memo->creator->work_area_id !== (string) $user->employee->work_area_id) {
                     abort(403, 'Akses memo area kerja lain tidak diizinkan.');
                 }
             }

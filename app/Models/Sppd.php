@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class Sppd extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'business_trip_id',
         'employee_id',
@@ -105,6 +109,20 @@ class Sppd extends Model
     public function cost()
     {
         return $this->hasOne(SppdCost::class);
+    }
+
+    public function hasFilledForm(): bool
+    {
+        return filled($this->origin_location)
+            && filled($this->destination_location)
+            && filled($this->assignment_purpose)
+            && filled($this->departure_date)
+            && filled($this->return_date)
+            && filled($this->travel_category)
+            && filled($this->transport_departure)
+            && filled($this->transport_arrival)
+            && filled($this->transportation_mode)
+            && ! empty($this->destination_transportation);
     }
 
     public function getApprovalStageLabelAttribute(): string

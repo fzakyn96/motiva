@@ -28,5 +28,28 @@ class AppServiceProvider extends ServiceProvider
         Gate::before(function ($user, $ability) {
             return $user->hasRole('Superadmin') ? true : null;
         });
+
+        \Illuminate\Support\Facades\Auth::provider('eloquent', function ($app, array $config) {
+            return new class($app['hash'], $config['model']) extends \Illuminate\Auth\EloquentUserProvider
+            {
+                public function retrieveById($identifier)
+                {
+                    if (! \Illuminate\Support\Str::isUuid((string) $identifier)) {
+                        return null;
+                    }
+
+                    return parent::retrieveById($identifier);
+                }
+
+                public function retrieveByToken($identifier, #[\SensitiveParameter] $token)
+                {
+                    if (! \Illuminate\Support\Str::isUuid((string) $identifier)) {
+                        return null;
+                    }
+
+                    return parent::retrieveByToken($identifier, $token);
+                }
+            };
+        });
     }
 }

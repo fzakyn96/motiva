@@ -141,6 +141,7 @@ class OvertimeApprovalResource extends Resource
                 ])->collapsible(),
             ])
             ->filters([
+                \App\Filament\Admin\Support\RecapTableSupport::monthYearFilter('created_at'),
                 Tables\Filters\SelectFilter::make('status')
                     ->label('Status')
                     ->options([
@@ -151,7 +152,7 @@ class OvertimeApprovalResource extends Resource
             ])
             ->actions([
                 Tables\Actions\Action::make('review')
-                    ->label('Proses')
+                    ->label('Review')
                     ->icon('heroicon-o-play-circle')
                     ->button()
                     ->size('sm')
@@ -182,6 +183,79 @@ class OvertimeApprovalResource extends Resource
                     ->color('info')
                     ->url(fn (ApprovalRequest $record): string => route('overtimes.print', $record->document_id))
                     ->openUrlInNewTab(),
+            ])
+            ->bulkActions([
+                Tables\Actions\BulkActionGroup::make([
+                    Tables\Actions\BulkAction::make('bulk_approve')
+                        ->label('Setujui Semua')
+                        ->icon('heroicon-o-check-badge')
+                        ->color('success')
+                        ->deselectRecordsAfterCompletion()
+                        ->requiresConfirmation()
+                        ->modalHeading('Konfirmasi Persetujuan Massal Lembur')
+                        ->modalDescription(function (): string {
+                            $user = static::currentUser();
+                            if (! $user?->hasConfiguredSignature()) {
+                                return 'PERHATIAN: Anda belum mengatur tanda tangan digital. Silakan atur tanda tangan terlebih dahulu di menu Pengaturan Tanda Tangan sebelum menyetujui lembur.';
+                            }
+
+                            return 'Seluruh pengajuan lembur (SPKL) yang Anda pilih dan berada di wewenang Anda akan disetujui serta dibubuhi tanda tangan digital secara otomatis.';
+                        })
+                        ->modalSubmitActionLabel('Ya, Setujui Semua')
+                        ->form([
+                            \Filament\Forms\Components\Textarea::make('notes')
+                                ->label('Catatan Persetujuan (Opsional)')
+                                ->rows(2),
+                        ])
+                        ->action(function (\Illuminate\Support\Collection $records, array $data): void {
+                            $user = static::currentUser();
+                            $employee = $user?->employee;
+                            $sigService = app(\App\Services\Signature\SignatureService::class);
+                            if (! $employee || ! $sigService->ensureUserCanSign($user)) {
+                                return;
+                            }
+
+                            $resolver = new ApprovalResolver();
+                            $workflow = app(\App\Services\Overtime\OvertimeWorkflowService::class);
+                            $approvedCount = 0;
+                            $notes = $data['notes'] ?? 'Disetujui massal';
+
+                            foreach ($records as $approvalRequest) {
+                                if (! $approvalRequest instanceof ApprovalRequest || $approvalRequest->status !== 'pending') {
+                                    continue;
+                                }
+                                if (! $resolver->canApprove($approvalRequest, $employee)) {
+                                    continue;
+                                }
+
+                                $order = $approvalRequest->document;
+                                if (! $order instanceof OvertimeOrder) {
+                                    continue;
+                                }
+
+                                if (str_contains((string) $approvalRequest->policy?->model_type, ':report')) {
+                                    $workflow->approveReport($order, $employee, $notes);
+                                } else {
+                                    $workflow->approveCommand($order, $employee, $notes);
+                                }
+                                $approvedCount++;
+                            }
+
+                            if ($approvedCount > 0) {
+                                \Filament\Notifications\Notification::make()
+                                    ->title("{$approvedCount} Pengajuan Lembur Disetujui")
+                                    ->body('Seluruh pengajuan lembur terpilih berhasil disetujui dan ditandatangani.')
+                                    ->success()
+                                    ->send();
+                            } else {
+                                \Filament\Notifications\Notification::make()
+                                    ->title('Tidak Ada Pengajuan yang Disetujui')
+                                    ->body('Pastikan Anda memilih pengajuan lembur yang masih menunggu persetujuan dan berada dalam wewenang Anda.')
+                                    ->warning()
+                                    ->send();
+                            }
+                        }),
+                ]),
             ]);
     }
 

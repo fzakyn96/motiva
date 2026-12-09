@@ -118,12 +118,6 @@
             <x-filament::button color="gray" size="md" :href="\App\Filament\Admin\Resources\SppdCostResource::getUrl('index')" tag="a" icon="heroicon-o-arrow-left">
                 Batal
             </x-filament::button>
-
-            @if ($record->cost)
-                <x-filament::button color="info" size="md" :href="route('sppd-costs.print', $record->cost)" tag="a" target="_blank" icon="heroicon-o-printer">
-                    Cetak
-                </x-filament::button>
-            @endif
         </div>
     </form>
 </x-filament-panels::page>

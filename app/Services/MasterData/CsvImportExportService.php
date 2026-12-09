@@ -11,7 +11,7 @@ use App\Models\WorkArea;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Spatie\Permission\Models\Role;
+use App\Models\Role;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CsvImportExportService
@@ -329,36 +329,34 @@ class CsvImportExportService
     /**
      * Stream a dynamic multi-sheet Employee import template (.xls) populated from live master data.
      */
-    public function streamEmployeeImportTemplateXls(): StreamedResponse
+    public function streamEmployeeImportTemplateXls(?string $workAreaId = null): StreamedResponse
     {
         $org = Organization::first();
         $dept = Department::first();
-        $workArea = WorkArea::first();
         $staffPos = Position::where('code', 'STF')->first() ?? Position::orderByDesc('level')->first();
-        $managerEmp = Employee::whereHas('user.roles', fn ($q) => $q->whereIn('name', ['Manager', 'Supervisor']))->first();
-
-        $exampleRow = [
-            'PKJ-' . now()->format('Y') . '001',
-            'Contoh Nama Pegawai',
-            'contoh.pegawai',
-            'contoh.pegawai@pgn.co.id',
-            'Staff',
-            $org?->code ?? $org?->name ?? 'PKJ',
-            $dept?->code ?? $dept?->name ?? 'MESI',
-            $workArea?->name ?? '',
-            $staffPos?->code ?? $staffPos?->name ?? 'STF',
-            $managerEmp?->identity_number ?? '-',
-            '0',
-            '0',
-            'non_shift',
-        ];
 
         $depts = Department::orderBy('code')->get()->map(fn (Department $d) => "{$d->code} — {$d->name}")->values()->all();
-        $areas = WorkArea::orderBy('name')->get()->map(fn (WorkArea $w) => "{$w->code} — {$w->name}")->values()->all();
+        $areas = WorkArea::query()
+            ->when($workAreaId, fn ($q) => $q->whereKey($workAreaId))
+            ->orderBy('name')
+            ->get()
+            ->map(fn (WorkArea $w) => "{$w->code} — {$w->name}")
+            ->values()
+            ->all();
         $positions = Position::orderBy('level')->orderBy('name')->get()->map(fn (Position $p) => "{$p->code} — {$p->name}")->values()->all();
         $orgs = Organization::orderBy('code')->get()->map(fn (Organization $o) => "{$o->code} — {$o->name}")->values()->all();
         $roles = Role::orderBy('name')->pluck('name')->values()->all();
-        $managers = array_merge(['-'], Employee::orderBy('name')->limit(100)->get()->map(fn (Employee $e) => "{$e->identity_number} — {$e->name}")->values()->all());
+        $managers = array_merge(
+            ['-'],
+            Employee::query()
+                ->when($workAreaId, fn ($q) => $q->where('work_area_id', $workAreaId))
+                ->orderBy('name')
+                ->limit(100)
+                ->get()
+                ->map(fn (Employee $e) => "{$e->identity_number} — {$e->name}")
+                ->values()
+                ->all()
+        );
         $modes = ['non_shift', 'shift'];
 
         $exampleRow = [
@@ -806,11 +804,11 @@ class CsvImportExportService
     }
 
     /**
-     * Import employees from CSV rows.
+     * Import employees from spreadsheet rows.
      *
      * @return array{created: int, updated: int, skipped: int}
      */
-    public function importEmployees(string $storedPath): array
+    public function importEmployees(string $storedPath, ?string $restrictedWorkAreaId = null): array
     {
         $rows = $this->parseUploadedSpreadsheet($storedPath);
         $defaultOrg = Organization::first();
@@ -854,11 +852,13 @@ class CsvImportExportService
                 : $defaultDept;
 
             $areaRef = $extractCode((string) ($row['area_kerja'] ?? $row['work_area'] ?? ''));
-            $workArea = $areaRef !== ''
-                ? WorkArea::whereRaw('LOWER(code) = ?', [strtolower($areaRef)])
-                    ->orWhereRaw('LOWER(name) = ?', [strtolower($areaRef)])
-                    ->first()
-                : null;
+            $workArea = $restrictedWorkAreaId
+                ? WorkArea::find($restrictedWorkAreaId)
+                : ($areaRef !== ''
+                    ? WorkArea::whereRaw('LOWER(code) = ?', [strtolower($areaRef)])
+                        ->orWhereRaw('LOWER(name) = ?', [strtolower($areaRef)])
+                        ->first()
+                    : null);
 
             $posCode = $extractCode((string) ($row['kode_jabatan'] ?? ''));
             $posName = $extractCode((string) ($row['jabatan'] ?? ''));
@@ -874,19 +874,28 @@ class CsvImportExportService
                 continue;
             }
 
+            $existing = Employee::where('identity_number', $nip)->first();
+            if ($restrictedWorkAreaId && $existing && $existing->work_area_id && (string) $existing->work_area_id !== $restrictedWorkAreaId) {
+                $stats['skipped']++;
+                continue;
+            }
+
             $managerRef = $extractCode((string) ($row['atasan_langsung'] ?? ''));
             $managerId = null;
             if ($managerRef !== '' && $managerRef !== '-') {
-                $managerId = Employee::where('identity_number', $managerRef)
-                    ->orWhereRaw('LOWER(name) = ?', [strtolower($managerRef)])
-                    ->orWhereHas('user', fn ($uq) => $uq->whereRaw('LOWER(username) = ?', [strtolower($managerRef)]))
+                $managerId = Employee::query()
+                    ->when($restrictedWorkAreaId, fn ($q) => $q->where('work_area_id', $restrictedWorkAreaId))
+                    ->where(function ($q) use ($managerRef) {
+                        $q->where('identity_number', $managerRef)
+                            ->orWhereRaw('LOWER(name) = ?', [strtolower($managerRef)])
+                            ->orWhereHas('user', fn ($uq) => $uq->whereRaw('LOWER(username) = ?', [strtolower($managerRef)]));
+                    })
                     ->value('id');
             }
 
             $email = trim((string) ($row['email'] ?? ''));
             $username = trim((string) ($row['username'] ?? ''));
             $roleRaw = trim((string) ($row['role'] ?? $row['peran'] ?? ''));
-            $existing = Employee::where('identity_number', $nip)->first();
             $user = $existing?->user;
 
             if ($email !== '' || $username !== '') {
@@ -954,7 +963,7 @@ class CsvImportExportService
             $payload = [
                 'organization_id' => $organization?->id ?? $department->organization_id ?? $defaultOrg?->id,
                 'department_id' => $department->id,
-                'work_area_id' => $workArea?->id ?? $existing?->work_area_id,
+                'work_area_id' => $restrictedWorkAreaId ?? $workArea?->id ?? $existing?->work_area_id,
                 'position_id' => $position->id,
                 'manager_id' => $managerId ?? $existing?->manager_id,
                 'user_id' => $user?->id ?? $existing?->user_id,

@@ -16,7 +16,7 @@ class SupervisorAuthorityResolver implements AuthorityResolver
         }
 
         // An employee cannot approve their own request
-        if ((int) $requester->id === (int) $employee->id) {
+        if ((string) $requester->id === (string) $employee->id) {
             return false;
         }
 
@@ -33,16 +33,16 @@ class SupervisorAuthorityResolver implements AuthorityResolver
         // 2. If requester has a direct Supervisor assigned as manager_id, ONLY that direct supervisor has authority
         $directManager = $requester->manager;
         if ($directManager && $this->isSupervisorEmployee($directManager)) {
-            return (int) $directManager->id === (int) $employee->id;
+            return (string) $directManager->id === (string) $employee->id;
         }
 
         // Direct supervisor / manager of the requester
-        if ($requester->manager_id && (int) $requester->manager_id === (int) $employee->id) {
+        if ($requester->manager_id && (string) $requester->manager_id === (string) $employee->id) {
             return true;
         }
 
         // 3. Fallback: Supervisor in the same department (Position level 2 or name/code Supervisor)
-        if ($requester->department_id && (int) $employee->department_id === (int) $requester->department_id) {
+        if ($requester->department_id && (string) $employee->department_id === (string) $requester->department_id) {
             if ($this->isSupervisorEmployee($employee)) {
                 return true;
             }

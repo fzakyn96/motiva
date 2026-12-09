@@ -58,12 +58,16 @@ class StaffOverviewWidget extends BaseWidget
         $pendingCostDocs = (clone $costQuery)->where('status', 'pending')->count();
         $approvedCostAmount = (float) (clone $costQuery)->where('status', 'approved')->sum('total_cost');
 
-        // 3. Lembur Saya (SPKL)
+        // 3. Lembur Saya (SPKL) & Klaim Lembur Saya
         $otQuery = OvertimeOrder::where('employee_id', $employee->id);
         $this->applyPeriodFilter($otQuery, 'overtime_date', $scope);
         $totalOvertime = (clone $otQuery)->count();
         $awaitingReportOt = (clone $otQuery)->where('status', 'command_approved')->count();
-        $approvedOvertimePay = (float) (clone $otQuery)->where('status', 'approved')->sum('overtime_pay');
+        $approvedOtQuery = (clone $otQuery)->where('status', 'approved');
+        $approvedOvertimeCount = (clone $approvedOtQuery)->count();
+        $approvedOvertimeHours = (float) (clone $approvedOtQuery)->sum('actual_hours');
+        $approvedOvertimePay = (float) (clone $approvedOtQuery)->sum('overtime_pay');
+        $pendingReportOt = (clone $otQuery)->where('status', 'report_pending')->count();
 
         // 4. Status Tanda Tangan
         $hasSignature = $user->hasConfiguredSignature();
@@ -87,10 +91,22 @@ class StaffOverviewWidget extends BaseWidget
 
             Stat::make('Kerja Lembur (SPKL)', $totalOvertime)
                 ->description($awaitingReportOt > 0
-                    ? "{$awaitingReportOt} Perlu isi pertanggungjawaban (Bag. B)"
+                    ? "{$awaitingReportOt} Perlu isi pertanggungjawaban"
                     : 'Nilai disetujui: Rp ' . number_format(round($approvedOvertimePay, 0), 0, ',', '.'))
                 ->descriptionIcon($awaitingReportOt > 0 ? 'heroicon-m-pencil-square' : 'heroicon-m-clock')
                 ->color($awaitingReportOt > 0 ? 'warning' : 'primary')
+                ->url(OvertimeOrderResource::canViewAny() ? OvertimeOrderResource::getUrl('index') : null),
+
+            Stat::make('Klaim Lembur Saya', 'Rp ' . number_format(round($approvedOvertimePay, 0), 0, ',', '.'))
+                ->description(
+                    "{$approvedOvertimeCount} SPKL disetujui • "
+                    . number_format($approvedOvertimeHours, 1)
+                    . ' jam'
+                    . ($pendingReportOt > 0 ? " • {$pendingReportOt} menunggu acc" : '')
+                    . " ({$scope['periodLabel']})"
+                )
+                ->descriptionIcon('heroicon-m-banknotes')
+                ->color('success')
                 ->url(OvertimeOrderResource::canViewAny() ? OvertimeOrderResource::getUrl('index') : null),
 
             Stat::make('Tanda Tangan Digital', $hasSignature ? 'Aktif' : 'Belum Diatur')

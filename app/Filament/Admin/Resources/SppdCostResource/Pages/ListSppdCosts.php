@@ -18,7 +18,7 @@ class ListSppdCosts extends ListRecords
     {
         return [
             \Filament\Actions\Action::make('bulk_by_memo')
-                ->label('Input Biaya Bulk per No. Memo')
+                ->label('Input Biaya Masal (per No. Memo)')
                 ->icon('heroicon-o-squares-plus')
                 ->color('primary')
                 ->visible(function (): bool {

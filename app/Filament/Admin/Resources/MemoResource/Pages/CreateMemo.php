@@ -3,10 +3,13 @@
 namespace App\Filament\Admin\Resources\MemoResource\Pages;
 
 use App\Filament\Admin\Resources\MemoResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateMemo extends CreateRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = MemoResource::class;
 
     protected static bool $canCreateAnother = false;

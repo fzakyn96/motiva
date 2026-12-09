@@ -96,7 +96,7 @@ class EmployeeOrganizationTest extends TestCase
 
         $request = \App\Models\ApprovalRequest::create([
             'document_type' => 'App\Models\Memo',
-            'document_id' => 1,
+            'document_id' => (string) \Illuminate\Support\Str::uuid(),
             'approval_policy_id' => $policy->id,
             'requester_employee_id' => $staff->id,
             'status' => 'pending',

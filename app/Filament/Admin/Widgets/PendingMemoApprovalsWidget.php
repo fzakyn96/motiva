@@ -54,7 +54,7 @@ class PendingMemoApprovalsWidget extends BaseWidget
             ])
             ->actions([
                 Tables\Actions\Action::make('review')
-                    ->label('Proses')
+                    ->label('Review')
                     ->icon('heroicon-o-play-circle')
                     ->button()
                     ->size('sm')

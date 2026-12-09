@@ -3,10 +3,13 @@
 namespace App\Filament\Admin\Resources\SppdRateStandardResource\Pages;
 
 use App\Filament\Admin\Resources\SppdRateStandardResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateSppdRateStandard extends CreateRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = SppdRateStandardResource::class;
 
     protected static ?string $title = 'Tambah Ketentuan Tarif Standar SPPD';

@@ -25,7 +25,9 @@ class OvertimeWorkflowService
         $complianceService = app(OvertimeComplianceService::class);
 
         $workMode = $order->work_mode ?: ($order->employee?->overtime_work_mode ?: 'non_shift');
-        $dayType = $calculator->resolveDayType($order->overtime_date, $workMode, (bool) $order->is_shift_day_off);
+        $dayType = in_array($order->day_type, ['N', 'L'], true)
+            ? $order->day_type
+            : $calculator->resolveDayType($order->overtime_date, $workMode, (bool) $order->is_shift_day_off);
 
         $complianceStatus = 'ok';
         $complianceWarnings = [];
@@ -197,7 +199,7 @@ class OvertimeWorkflowService
             throw new Exception('Perintah Kerja Lembur (Bagian A) belum disetujui Manajer.');
         }
 
-        if ((int) $order->employee_id !== (int) $employee->id) {
+        if ((string) $order->employee_id !== (string) $employee->id) {
             throw new Exception('Hanya pegawai yang ditugaskan yang dapat mengisi pertanggungjawaban lembur.');
         }
 
@@ -339,6 +341,16 @@ class OvertimeWorkflowService
         });
 
         app(ApprovalNotificationService::class)->notifyRequesterResult($request, 'approved', $notes);
+
+        if ($order->overtime_date) {
+            $dt = \Carbon\Carbon::parse($order->overtime_date);
+            \App\Models\OvertimeRecap::syncForMonth(
+                (int) $dt->month,
+                (int) $dt->year,
+                $manager->user_id ?? $order->creator_user_id,
+                $order->employee?->work_area_id ? (string) $order->employee->work_area_id : null
+            );
+        }
     }
 
     public function rejectReport(OvertimeOrder $order, Employee $manager, string $notes): void

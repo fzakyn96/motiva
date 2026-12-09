@@ -81,9 +81,9 @@ class ReviewSppd extends ViewRecord
                 [
                     'name' => $user->name,
                     'identity_number' => 'USR-' . $user->id,
-                    'organization_id' => $sppd->employee?->organization_id ?? 1,
-                    'department_id' => $sppd->employee?->department_id ?? 1,
-                    'position_id' => 1,
+                    'organization_id' => $sppd->employee?->organization_id ?? \App\Models\Organization::value('id'),
+                    'department_id' => $sppd->employee?->department_id ?? \App\Models\Department::value('id'),
+                    'position_id' => \App\Models\Position::value('id'),
                 ]
             );
         }
@@ -220,6 +220,13 @@ class ReviewSppd extends ViewRecord
 
             $sigService->signDocument($sppd, $employee, $roleType, $notes ?: ('Disetujui oleh ' . ($user->name ?? 'Approver')), $user);
 
+            $notifier = app(\App\Services\Approval\ApprovalNotificationService::class);
+            if ($next) {
+                $notifier->notifyPendingApprovers($request);
+            } else {
+                $notifier->notifyRequesterResult($request, 'approved', $notes);
+            }
+
             Notification::make()->title('SPPD Berhasil Diproses & Ditandatangani')->success()->send();
         }
 
@@ -309,6 +316,33 @@ class ReviewSppd extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('submit')
+                ->label('Ajukan SPPD')
+                ->icon('heroicon-o-paper-airplane')
+                ->color('success')
+                ->visible(fn () => $this->getRecord()
+                    && in_array($this->getRecord()->status, ['draft', 'rejected'], true)
+                    && $this->getRecord()->hasFilledForm()
+                    && SppdResource::canEdit($this->getRecord()))
+                ->requiresConfirmation()
+                ->modalHeading('Ajukan SPPD untuk Persetujuan')
+                ->modalDescription('Apakah Anda yakin ingin mengajukan formulir SPPD ini ke tahap persetujuan?')
+                ->modalSubmitActionLabel('Ya, Ajukan')
+                ->action(function (): void {
+                    /** @var Sppd $record */
+                    $record = $this->getRecord();
+                    $record->update(['status' => 'pending']);
+                    (new \App\Observers\SppdObserver())->ensureApprovalRequestExists($record);
+
+                    Notification::make()
+                        ->title('SPPD Berhasil Diajukan')
+                        ->body('Formulir SPPD telah dikirim untuk proses persetujuan.')
+                        ->success()
+                        ->send();
+
+                    $this->redirect(SppdResource::getUrl('review', ['record' => $record]));
+                }),
+
             Action::make('approve')
                 ->label(fn () => $this->getCurrentStepOrder() === 1 ? 'Setujui' : ($this->getCurrentStepOrder() === 2 ? 'Setujui' : 'Setujui SPPD'))
                 ->icon('heroicon-o-check-circle')
@@ -380,7 +414,7 @@ class ReviewSppd extends ViewRecord
                 ->color('info')
                 ->url(fn () => route('sppds.print', $this->getRecord()))
                 ->openUrlInNewTab()
-                ->visible(fn () => $this->getRecord()?->status !== 'draft'),
+                ->visible(fn (): bool => $this->getRecord() instanceof Sppd && SppdResource::canPrint($this->getRecord())),
 
             Action::make('back')
                 ->label('Kembali')

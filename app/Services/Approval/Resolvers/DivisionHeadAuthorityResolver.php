@@ -11,7 +11,7 @@ class DivisionHeadAuthorityResolver implements AuthorityResolver
     public function hasAuthority(ApprovalRequest $request, Employee $employee): bool
     {
         $requester = $request->requester;
-        if ($requester && (int) $requester->id === (int) $employee->id) {
+        if ($requester && (string) $requester->id === (string) $employee->id) {
             return false;
         }
 

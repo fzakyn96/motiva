@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Resources\OvertimeRecapResource\Pages;
 
 use App\Filament\Admin\Resources\OvertimeRecapResource;
+use App\Filament\Admin\Support\RecapTableSupport;
 use App\Models\OvertimeRecap;
 use Filament\Actions;
 use Filament\Notifications\Notification;
@@ -14,37 +15,41 @@ class ViewOvertimeRecap extends ViewRecord
 
     protected function getHeaderActions(): array
     {
-        return [
-            Actions\Action::make('recalculate')
-                ->label('Hitung Ulang dari SPKL')
-                ->icon('heroicon-o-arrow-path')
-                ->color('warning')
-                ->visible(fn (): bool => OvertimeRecapResource::canCreate())
-                ->action(function (): void {
-                    /** @var OvertimeRecap $record */
-                    $record = $this->getRecord();
-                    $record->recalculateFromOrders();
+        /** @var OvertimeRecap $record */
+        $record = $this->getRecord();
 
-                    Notification::make()
-                        ->title('Rekap Lembur Diperbarui')
-                        ->body('Total lembur Shift dan Non-Shift berhasil dihitung ulang.')
-                        ->success()
-                        ->send();
+        return array_merge(
+            [
+                Actions\Action::make('recalculate')
+                    ->label('Hitung Ulang dari SPKL')
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('warning')
+                    ->visible(function () use ($record): bool {
+                        if (! OvertimeRecapResource::canManageRecap()) {
+                            return false;
+                        }
 
-                    $this->redirect(OvertimeRecapResource::getUrl('view', ['record' => $record]));
-                }),
+                        $status = RecapTableSupport::latestApproval($record)?->status;
 
-            Actions\Action::make('print_pdf')
-                ->label('Cetak Rekap PDF')
-                ->icon('heroicon-o-printer')
-                ->color('info')
-                ->url(fn (): string => route('overtime-recaps.print', ['recap' => $this->getRecord()]))
-                ->openUrlInNewTab(),
+                        return ! in_array($status, ['pending', 'approved'], true);
+                    })
+                    ->action(function () use ($record): void {
+                        $record->recalculateFromOrders();
 
-            Actions\Action::make('back')
-                ->label('Kembali')
-                ->icon('heroicon-o-arrow-left')
-                ->url(OvertimeRecapResource::getUrl('index')),
-        ];
+                        Notification::make()
+                            ->title('Rekap Lembur Diperbarui')
+                            ->body('Total lembur Shift dan Non-Shift berhasil dihitung ulang.')
+                            ->success()
+                            ->send();
+
+                        $this->redirect(OvertimeRecapResource::getUrl('view', ['record' => $record]));
+                    }),
+            ],
+            RecapTableSupport::viewHeaderActions(
+                $record,
+                OvertimeRecapResource::getUrl('index'),
+                'overtime-recaps.print'
+            )
+        );
     }
 }

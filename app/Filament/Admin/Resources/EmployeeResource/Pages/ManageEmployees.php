@@ -21,11 +21,12 @@ class ManageEmployees extends ManageRecords
     {
         return [
             Actions\Action::make('export')
-                ->label('Export Excel (.xlsx)')
+                ->label('Export Excel')
                 ->icon('heroicon-o-arrow-down-tray')
                 ->color('success')
                 ->action(function (CsvImportExportService $service) {
-                    $rows = Employee::with(['organization', 'department', 'workArea', 'position', 'manager', 'user.roles'])
+                    $rows = EmployeeResource::getEloquentQuery()
+                        ->with(['organization', 'department', 'workArea', 'position', 'manager', 'user.roles'])
                         ->orderBy('name')
                         ->get()
                         ->map(fn (Employee $emp): array => [
@@ -37,8 +38,8 @@ class ManageEmployees extends ManageRecords
                             $emp->organization?->code ?? $emp->organization?->name ?? '',
                             $emp->department?->code ?? $emp->department?->name ?? '',
                             $emp->workArea?->name ?? '',
-                            $emp->position?->code ?? $emp->position?->name ?? '',
-                            $emp->manager?->identity_number ?? $emp->manager?->name ?? '',
+                            $emp->position?->name ?? $emp->position?->code ?? '',
+                            $emp->manager?->name ?? $emp->manager?->identity_number ?? '',
                             (string) ($emp->base_salary ?? 0),
                             (string) ($emp->position_allowance ?? 0),
                             $emp->overtime_work_mode ?? 'non_shift',
@@ -83,7 +84,7 @@ class ManageEmployees extends ManageRecords
                                     ->color('success')
                                     ->button()
                                     ->size('sm')
-                                    ->action(fn (CsvImportExportService $service) => $service->streamEmployeeImportTemplateXls()),
+                                    ->action(fn (CsvImportExportService $service) => $service->streamEmployeeImportTemplateXls(EmployeeResource::getHrWorkAreaId())),
                             ])->fullWidth(),
                         ]),
                     FileUpload::make('file')
@@ -100,7 +101,7 @@ class ManageEmployees extends ManageRecords
                         ->required(),
                 ])
                 ->action(function (array $data, CsvImportExportService $service): void {
-                    $stats = $service->importEmployees($data['file']);
+                    $stats = $service->importEmployees($data['file'], EmployeeResource::getHrWorkAreaId());
 
                     Notification::make()
                         ->title('Import Data Pegawai Selesai')

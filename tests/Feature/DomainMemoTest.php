@@ -287,7 +287,7 @@ class DomainMemoTest extends TestCase
             ->assertTableActionVisible('edit', $approvedMemo);
     }
 
-    public function test_hr_can_edit_memo_regardless_of_status(): void
+    public function test_hr_can_only_edit_and_delete_draft_or_rejected_memo(): void
     {
         $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
 
@@ -307,6 +307,24 @@ class DomainMemoTest extends TestCase
 
         $hrUser = \App\Models\User::factory()->create(['name' => 'HR User']);
         $hrUser->assignRole('HR');
+
+        $draftMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $creatorEmp->id,
+            'to_recipient' => 'Manager MESI',
+            'agenda' => 'Memo Draft HR',
+            'content' => 'Konten',
+            'status' => 'draft',
+        ]);
+
+        $rejectedMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $creatorEmp->id,
+            'to_recipient' => 'Manager MESI',
+            'agenda' => 'Memo Rejected HR',
+            'content' => 'Konten',
+            'status' => 'rejected',
+        ]);
 
         $pendingMemo = Memo::create([
             'department_id' => $dept->id,
@@ -329,10 +347,23 @@ class DomainMemoTest extends TestCase
         $this->actingAs($hrUser);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
-        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($pendingMemo));
-        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($approvedMemo));
-        $this->assertTrue($hrUser->can('update', $pendingMemo));
-        $this->assertTrue($hrUser->can('update', $approvedMemo));
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($draftMemo));
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canEdit($rejectedMemo));
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canDelete($draftMemo));
+        $this->assertTrue(\App\Filament\Admin\Resources\MemoResource::canDelete($rejectedMemo));
+        $this->assertTrue($hrUser->can('update', $draftMemo));
+        $this->assertTrue($hrUser->can('update', $rejectedMemo));
+        $this->assertTrue($hrUser->can('delete', $draftMemo));
+        $this->assertTrue($hrUser->can('delete', $rejectedMemo));
+
+        $this->assertFalse(\App\Filament\Admin\Resources\MemoResource::canEdit($pendingMemo));
+        $this->assertFalse(\App\Filament\Admin\Resources\MemoResource::canEdit($approvedMemo));
+        $this->assertFalse(\App\Filament\Admin\Resources\MemoResource::canDelete($pendingMemo));
+        $this->assertFalse(\App\Filament\Admin\Resources\MemoResource::canDelete($approvedMemo));
+        $this->assertFalse($hrUser->can('update', $pendingMemo));
+        $this->assertFalse($hrUser->can('update', $approvedMemo));
+        $this->assertFalse($hrUser->can('delete', $pendingMemo));
+        $this->assertFalse($hrUser->can('delete', $approvedMemo));
     }
 
     public function test_approved_memo_can_be_printed_as_pdf_with_logo()
@@ -394,8 +425,8 @@ class DomainMemoTest extends TestCase
 
     public function test_memo_approvals_page_renders_tabs_and_mobile_dropdown(): void
     {
-        $role = \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Manager']);
-        $permission = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'view_any_memo::approval']);
+        $role = \App\Models\Role::firstOrCreate(['name' => 'Manager']);
+        $permission = \App\Models\Permission::firstOrCreate(['name' => 'view_any_memo::approval']);
         $role->givePermissionTo($permission);
 
         $user = \App\Models\User::factory()->create();
@@ -575,9 +606,30 @@ class DomainMemoTest extends TestCase
 
         $this->actingAs($hrUser);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
-        // 1. Jika HR menghapus tanpa mengisi alasan pada modal, validasi form gagal dan memo tetap ada
+        // HR tidak boleh mengubah atau menghapus memo yang sudah diajukan (pending) atau disetujui (approved)
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
+            ->assertTableActionHidden('edit', $approvedMemo)
+            ->assertTableActionHidden('delete', $approvedMemo);
+
+        $pendingMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $hrEmp->id,
+            'to_recipient' => 'Manager Jakarta',
+            'agenda' => 'Memo Pending Tidak Boleh Dihapus HR',
+            'title' => 'Memo Pending Tidak Boleh Dihapus HR',
+            'content' => 'Isi memo pending',
+            'date' => '2026-11-11',
+            'status' => 'pending',
+        ]);
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
+            ->assertTableActionHidden('edit', $pendingMemo)
+            ->assertTableActionHidden('delete', $pendingMemo);
+
+        // Superadmin dapat menghapus memo disetujui dengan alasan dan tercatat ke 4 tabel log
+        $this->actingAs($superadminUser);
+
+        // 1. Jika Superadmin menghapus tanpa mengisi alasan pada modal, validasi form gagal dan memo tetap ada
         \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
             ->callTableAction('delete', $approvedMemo, data: [
                 'deletion_reason' => '',
@@ -586,7 +638,7 @@ class DomainMemoTest extends TestCase
 
         $this->assertDatabaseHas('memos', ['id' => $approvedMemo->id]);
 
-        // 2. Jika HR menyertakan alasan penghapusan yang sah, memo + SPPD + Biaya SPPD + Reimbursement terhapus dan masuk ke 4 tabel log
+        // 2. Jika Superadmin menyertakan alasan penghapusan yang sah, memo + SPPD + Biaya SPPD + Reimbursement terhapus dan masuk ke 4 tabel log
         \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
             ->callTableAction('delete', $approvedMemo, data: [
                 'deletion_reason' => 'Kegiatan dinas dibatalkan karena perubahan jadwal klien.',
@@ -603,8 +655,8 @@ class DomainMemoTest extends TestCase
             'nomor_memo' => $expectedNomorMemo,
             'agenda' => 'Penugasan Audit Lapangan Semarang',
             'memo_status' => 'approved',
-            'deleted_by_user_id' => $hrUser->id,
-            'deleted_by_name' => 'HR Motiva',
+            'deleted_by_user_id' => $superadminUser->id,
+            'deleted_by_name' => 'Superadmin Motiva',
             'deletion_reason' => 'Kegiatan dinas dibatalkan karena perubahan jadwal klien.',
         ]);
 
@@ -612,7 +664,7 @@ class DomainMemoTest extends TestCase
             'sppd_id' => $sppd->id,
             'sppd_number' => $expectedSppdNumber,
             'nomor_memo' => $expectedNomorMemo,
-            'deleted_by_user_id' => $hrUser->id,
+            'deleted_by_user_id' => $superadminUser->id,
             'deletion_reason' => 'Kegiatan dinas dibatalkan karena perubahan jadwal klien.',
         ]);
 
@@ -621,7 +673,7 @@ class DomainMemoTest extends TestCase
             'sppd_number' => $expectedSppdNumber,
             'nomor_memo' => $expectedNomorMemo,
             'total_cost' => 1800000,
-            'deleted_by_user_id' => $hrUser->id,
+            'deleted_by_user_id' => $superadminUser->id,
             'deletion_reason' => 'Kegiatan dinas dibatalkan karena perubahan jadwal klien.',
         ]);
 
@@ -631,9 +683,30 @@ class DomainMemoTest extends TestCase
             'sppd_number' => $expectedSppdNumber,
             'nomor_memo' => $expectedNomorMemo,
             'total_claim_amount' => 350000,
-            'deleted_by_user_id' => $hrUser->id,
+            'deleted_by_user_id' => $superadminUser->id,
             'deletion_reason' => 'Kegiatan dinas dibatalkan karena perubahan jadwal klien.',
         ]);
+
+        // HR boleh menghapus memo yang belum diajukan (draft) atau ditolak manajer (rejected)
+        $this->actingAs($hrUser);
+        $rejectedMemo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $hrEmp->id,
+            'to_recipient' => 'Manager Jakarta',
+            'agenda' => 'Memo Ditolak Manajer',
+            'title' => 'Memo Ditolak Manajer',
+            'content' => 'Isi memo ditolak',
+            'date' => '2026-11-12',
+            'status' => 'rejected',
+        ]);
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
+            ->assertTableActionVisible('edit', $rejectedMemo)
+            ->assertTableActionVisible('delete', $rejectedMemo)
+            ->callTableAction('delete', $rejectedMemo, data: [
+                'deletion_reason' => 'Ditolak manajer dan perlu dibuat ulang.',
+            ])
+            ->assertHasNoTableActionErrors();
+        $this->assertDatabaseMissing('memos', ['id' => $rejectedMemo->id]);
 
         // 3. Pastikan penghapusan Memo yang BELUM disetujui (draft/pending) juga tercatat ke Log Memo
         $draftMemo = Memo::create([
@@ -886,7 +959,7 @@ class DomainMemoTest extends TestCase
             'name' => 'Bojonegara',
         ]);
 
-        $hrRole = \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'HR', 'guard_name' => 'web']);
+        $hrRole = \App\Models\Role::firstOrCreate(['name' => 'HR', 'guard_name' => 'web']);
         $hrUser = \App\Models\User::factory()->create(['name' => 'Maria Ulfah']);
         $hrUser->assignRole($hrRole);
 
@@ -943,8 +1016,8 @@ class DomainMemoTest extends TestCase
         $areaJkt = \App\Models\WorkArea::create(['department_id' => $dept->id, 'code' => 'JKT', 'name' => 'Jakarta']);
         $areaBjn = \App\Models\WorkArea::create(['department_id' => $dept->id, 'code' => 'BJN', 'name' => 'Bojonegara']);
 
-        $mgrRole = \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Manager', 'guard_name' => 'web']);
-        $spvRole = \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Supervisor', 'guard_name' => 'web']);
+        $mgrRole = \App\Models\Role::firstOrCreate(['name' => 'Manager', 'guard_name' => 'web']);
+        $spvRole = \App\Models\Role::firstOrCreate(['name' => 'Supervisor', 'guard_name' => 'web']);
 
         $dummyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
@@ -1087,25 +1160,25 @@ class DomainMemoTest extends TestCase
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
 
         $this->actingAs($mgrJktUser);
-        $visibleMemoIdsForJktMgr = \App\Filament\Admin\Resources\MemoApprovalResource::getEloquentQuery()->pluck('id')->all();
+        $visibleMemoIdsForJktMgr = \App\Filament\Admin\Resources\MemoApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all();
         $this->assertContains($reqMemoJkt->id, $visibleMemoIdsForJktMgr);
         $this->assertNotContains($reqMemoBjn->id, $visibleMemoIdsForJktMgr);
 
-        $visibleSppdIdsForJktMgr = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->all();
+        $visibleSppdIdsForJktMgr = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all();
         $this->assertContains($reqSppdJkt->id, $visibleSppdIdsForJktMgr);
         $this->assertNotContains($reqSppdBjn->id, $visibleSppdIdsForJktMgr);
 
         $this->actingAs($spvJktUser);
-        $visibleSppdIdsForJktSpv = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->all();
+        $visibleSppdIdsForJktSpv = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all();
         $this->assertContains($reqSppdJkt->id, $visibleSppdIdsForJktSpv);
         $this->assertNotContains($reqSppdBjn->id, $visibleSppdIdsForJktSpv);
 
         $this->actingAs($mgrBjnUser);
-        $visibleMemoIdsForBjnMgr = \App\Filament\Admin\Resources\MemoApprovalResource::getEloquentQuery()->pluck('id')->all();
+        $visibleMemoIdsForBjnMgr = \App\Filament\Admin\Resources\MemoApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all();
         $this->assertContains($reqMemoBjn->id, $visibleMemoIdsForBjnMgr);
         $this->assertNotContains($reqMemoJkt->id, $visibleMemoIdsForBjnMgr);
 
-        $visibleSppdIdsForBjnMgr = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->all();
+        $visibleSppdIdsForBjnMgr = \App\Filament\Admin\Resources\SppdApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all();
         $this->assertContains($reqSppdBjn->id, $visibleSppdIdsForBjnMgr);
         $this->assertNotContains($reqSppdJkt->id, $visibleSppdIdsForBjnMgr);
     }
@@ -1119,7 +1192,7 @@ class DomainMemoTest extends TestCase
         $dept = \App\Models\Department::create(['organization_id' => $orgPgn->id, 'name' => 'MESI', 'code' => 'MESI']);
         $pos = \App\Models\Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
 
-        $hrRole = \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'HR', 'guard_name' => 'web']);
+        $hrRole = \App\Models\Role::firstOrCreate(['name' => 'HR', 'guard_name' => 'web']);
         $hrUser = \App\Models\User::factory()->create(['name' => 'Maria Ulfah']);
         $hrUser->assignRole($hrRole);
 
@@ -1227,7 +1300,7 @@ class DomainMemoTest extends TestCase
                 'transport_ticket_rate' => 1500000,
                 'hotel_qty' => 1,
                 'hotel_rate' => 600000,
-                'general_evidence' => [$bulkEvidence],
+                'component_evidences.transport_ticket' => [$bulkEvidence],
                 'notes' => 'Biaya & evidence sama berdasarkan No. Memo',
             ])
             ->call('save')
@@ -1238,6 +1311,7 @@ class DomainMemoTest extends TestCase
         $this->assertNull($sppd3->fresh()->cost);
         $this->assertEquals((float) $sppd1->fresh()->cost->total_cost, (float) $sppd2->fresh()->cost->total_cost);
         $this->assertSame('Biaya & evidence sama berdasarkan No. Memo', $sppd2->fresh()->cost->notes);
+        $this->assertNotEmpty($sppd2->fresh()->cost->component_evidences['transport_ticket'] ?? []);
 
         // 2. HR mengisi biaya SPPD secara Individual ('single') untuk Pegawai 3 karena rincian biaya & evidence-nya berbeda
         $singleEvidence = \Illuminate\Http\UploadedFile::fake()->create('evidence-khusus-emp3.pdf', 100, 'application/pdf');
@@ -1251,7 +1325,7 @@ class DomainMemoTest extends TestCase
                 'transport_ticket_rate' => 2200000,
                 'hotel_qty' => 1,
                 'hotel_rate' => 850000,
-                'general_evidence' => [$singleEvidence],
+                'component_evidences.transport_ticket' => [$singleEvidence],
                 'notes' => 'Biaya khusus Pegawai Tiga',
             ])
             ->call('save')
@@ -1261,6 +1335,23 @@ class DomainMemoTest extends TestCase
         $this->assertGreaterThan((float) $sppd1->fresh()->cost->total_cost, (float) $sppd3->fresh()->cost->total_cost);
         $this->assertSame('Biaya khusus Pegawai Tiga', $sppd3->fresh()->cost->notes);
         $this->assertSame('Biaya & evidence sama berdasarkan No. Memo', $sppd1->fresh()->cost->notes);
+
+        // 3. Jika sppd1 (draft) dan sppd2 (draft) sudah pernah dihitung, lalu HR melakukan bulking per memo (beralih ke bulk_memo) dari sppd3, seluruh SPPD draft/baru tetap tersimpan massal
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\CalculateSppdCost::class, ['record' => $sppd2->id])
+            ->assertSuccessful()
+            ->fillForm([
+                'apply_mode' => 'bulk_memo',
+                'official_days' => 2,
+                'meal_qty' => 2,
+                'meal_rate' => 150000,
+                'notes' => 'Update massal setelah sebagian sudah dihitung',
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
+
+        $this->assertSame('Update massal setelah sebagian sudah dihitung', $sppd1->fresh()->cost->notes);
+        $this->assertSame('Update massal setelah sebagian sudah dihitung', $sppd2->fresh()->cost->notes);
+        $this->assertSame('Update massal setelah sebagian sudah dihitung', $sppd3->fresh()->cost->notes);
     }
 
     public function test_lifecycle_logs_record_created_submitted_approved_and_updated_events(): void
@@ -1327,5 +1418,72 @@ class DomainMemoTest extends TestCase
 
         $this->assertDatabaseHas('sppd_cost_logs', ['sppd_cost_id' => $cost->id, 'action' => 'created']);
         $this->assertDatabaseHas('sppd_cost_logs', ['sppd_cost_id' => $cost->id, 'action' => 'approved']);
+    }
+
+    public function test_hr_created_memo_starts_as_draft_can_be_reviewed_edited_deleted_and_submitted(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+
+        $org = Organization::create(['name' => 'PT Pertamina Gas', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'MESI', 'code' => 'MESI']);
+        $pos = Position::create(['name' => 'HR/Admin', 'code' => 'HR-ADM', 'level' => 3]);
+
+        $hrUser = \App\Models\User::factory()->create(['name' => 'HR Drafter']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'user_id' => $hrUser->id,
+            'name' => 'HR Drafter',
+            'identity_number' => 'HR-DRAFT-01',
+        ]);
+
+        $this->actingAs($hrUser);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\CreateMemo::class)
+            ->fillForm([
+                'to_recipient' => 'Manager MESI',
+                'agenda' => 'Memo Draft Terlebih Dahulu',
+                'location' => 'Jakarta',
+                'date' => '2026-12-03',
+                'assignment_start_date' => '2026-12-05',
+                'assignment_end_date' => '2026-12-06',
+                'content' => 'Isi memo dinas.',
+                'participants' => [$hrEmp->id],
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
+
+        $memo = Memo::where('agenda', 'Memo Draft Terlebih Dahulu')->firstOrFail();
+        $this->assertSame('draft', $memo->status);
+        $this->assertDatabaseMissing('approval_requests', [
+            'document_type' => Memo::class,
+            'document_id' => $memo->id,
+        ]);
+
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
+            ->assertSuccessful()
+            ->assertTableActionVisible('review', $memo)
+            ->assertTableActionVisible('submit', $memo)
+            ->assertTableActionVisible('edit', $memo)
+            ->assertTableActionVisible('delete', $memo)
+            ->callTableAction('delete', $memo, data: ['deletion_reason' => ''])
+            ->assertHasTableActionErrors(['deletion_reason' => ['required']]);
+
+        \Livewire\Livewire::test(\App\Filament\Admin\Resources\MemoResource\Pages\ListMemos::class)
+            ->callTableAction('submit', $memo)
+            ->assertHasNoTableActionErrors();
+
+        $this->assertSame('pending', $memo->fresh()->status);
+        $this->assertDatabaseHas('approval_requests', [
+            'document_type' => Memo::class,
+            'document_id' => $memo->id,
+            'status' => 'pending',
+        ]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $memo->deleteWithAudit($hrUser, '');
     }
 }

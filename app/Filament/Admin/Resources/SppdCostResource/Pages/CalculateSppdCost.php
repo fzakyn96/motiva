@@ -28,6 +28,13 @@ class CalculateSppdCost extends Page implements HasForms
     protected function getHeaderActions(): array
     {
         return [
+            \Filament\Actions\Action::make('print')
+                ->label('Cetak')
+                ->icon('heroicon-o-printer')
+                ->color('info')
+                ->visible(fn (): bool => $this->record?->cost()->exists() ?? false)
+                ->url(fn (): ?string => $this->record?->cost ? route('sppd-costs.print', $this->record->cost) : null)
+                ->openUrlInNewTab(),
             \Filament\Actions\Action::make('back')
                 ->label('Kembali')
                 ->icon('heroicon-o-arrow-left')
@@ -56,6 +63,7 @@ class CalculateSppdCost extends Page implements HasForms
     public function mount(int | string $record): void
     {
         $this->record = $this->resolveRecord($record);
+        abort_unless(SppdCostResource::canEdit($this->record), 403);
         $this->record->loadMissing(['employee.position', 'employee.department', 'cost', 'businessTrip.memo']);
 
         $cost = $this->record->cost;
@@ -77,25 +85,49 @@ class CalculateSppdCost extends Page implements HasForms
         }
 
         $siblings = $this->getMemoSiblingSppds();
-        $siblingIds = $siblings->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        $siblingIds = $siblings->pluck('id')->map(fn ($id) => (string) $id)->values()->all();
+        $editableSiblingIds = $siblings
+            ->filter(fn (Sppd $s): bool => ! ($s->cost && in_array($s->cost->status, ['pending', 'approved'], true)))
+            ->pluck('id')
+            ->map(fn ($id) => (string) $id)
+            ->values()
+            ->all();
 
         $requestedIds = [];
         if (request()->filled('sppd_ids')) {
             $rawIds = explode(',', (string) request()->query('sppd_ids'));
-            $requestedIds = array_values(array_intersect($siblingIds, array_map('intval', $rawIds)));
+            $requestedIds = array_values(array_intersect($editableSiblingIds, array_map('strval', $rawIds)));
         }
 
         $formData['apply_mode'] = (request()->boolean('bulk_memo') && count($siblingIds) > 1)
             ? 'bulk_memo'
             : 'single';
-        $formData['target_sppd_ids'] = ! empty($requestedIds) ? $requestedIds : $siblingIds;
+        $formData['target_sppd_ids'] = ! empty($requestedIds) ? $requestedIds : $editableSiblingIds;
 
-        $hasCategoryEvidence = ! empty($cost?->transport_evidence)
-            || ! empty($cost?->per_diem_evidence)
-            || ! empty($cost?->other_evidence);
-        $formData['evidence_upload_mode'] = ($hasCategoryEvidence && empty($cost?->general_evidence))
-            ? 'per_category'
-            : 'combined';
+        $formData['component_evidences'] = $cost?->component_evidences ?? [];
+
+        foreach ([
+            'official_days',
+            'transport_terminal_qty', 'transport_terminal_rate', 'transport_terminal_total',
+            'transport_ticket_qty', 'transport_ticket_rate', 'transport_ticket_total',
+            'transport_local_qty', 'transport_local_rate', 'transport_local_total',
+            'subtotal_transport',
+            'hotel_qty', 'hotel_rate', 'hotel_total',
+            'meal_qty', 'meal_rate', 'meal_total',
+            'meal_reimbursement_qty', 'meal_reimbursement_rate', 'meal_reimbursement_total',
+            'local_transit_qty', 'local_transit_rate', 'local_transit_total',
+            'pocket_money_qty', 'pocket_money_rate', 'pocket_money_total',
+            'overseas_daily_allowance', 'overseas_hotel_meal', 'overseas_transport',
+            'overseas_pocket_money', 'overseas_monthly_allowance',
+            'subtotal_per_diem',
+            'other_airport_tax', 'other_laundry', 'other_equipment', 'other_book_paper',
+            'other_assessor', 'other_car_rental', 'other_baggage', 'other_toll_fuel_parking',
+            'subtotal_other', 'total_cost',
+        ] as $numericKey) {
+            if (array_key_exists($numericKey, $formData) && $formData[$numericKey] !== null && $formData[$numericKey] !== '') {
+                $formData[$numericKey] = (int) round((float) $formData[$numericKey]);
+            }
+        }
 
         $this->form->fill($formData);
         $this->calculateFormTotals();
@@ -136,20 +168,20 @@ class CalculateSppdCost extends Page implements HasForms
 
         $totalCost = $subtotalTransport + $subtotalPerDiem + $subtotalOther;
 
-        $this->data['transport_terminal_total'] = $tTerminal;
-        $this->data['transport_ticket_total'] = $tTicket;
-        $this->data['transport_local_total'] = $tLocal;
-        $this->data['subtotal_transport'] = $subtotalTransport;
+        $this->data['transport_terminal_total'] = (int) round($tTerminal);
+        $this->data['transport_ticket_total'] = (int) round($tTicket);
+        $this->data['transport_local_total'] = (int) round($tLocal);
+        $this->data['subtotal_transport'] = (int) round($subtotalTransport);
 
-        $this->data['hotel_total'] = $tHotel;
-        $this->data['meal_total'] = $tMeal;
-        $this->data['meal_reimbursement_total'] = $tMealReimburse;
-        $this->data['local_transit_total'] = $tTransit;
-        $this->data['pocket_money_total'] = $tPocket;
-        $this->data['subtotal_per_diem'] = $subtotalPerDiem;
+        $this->data['hotel_total'] = (int) round($tHotel);
+        $this->data['meal_total'] = (int) round($tMeal);
+        $this->data['meal_reimbursement_total'] = (int) round($tMealReimburse);
+        $this->data['local_transit_total'] = (int) round($tTransit);
+        $this->data['pocket_money_total'] = (int) round($tPocket);
+        $this->data['subtotal_per_diem'] = (int) round($subtotalPerDiem);
 
-        $this->data['subtotal_other'] = $subtotalOther;
-        $this->data['total_cost'] = $totalCost;
+        $this->data['subtotal_other'] = (int) round($subtotalOther);
+        $this->data['total_cost'] = (int) round($totalCost);
     }
 
     public function form(Form $form): Form
@@ -161,6 +193,12 @@ class CalculateSppdCost extends Page implements HasForms
             $memoNumber = $this->record->businessTrip?->memo?->nomor_memo ?: ('Memo #' . $this->record->business_trip_id);
             $empName = $this->record->employee?->name ?? 'Pegawai Ini';
             $sppdNum = $this->record->sppd_number ?? ('#' . $this->record->id);
+            $editableSiblingIds = $siblings
+                ->filter(fn (Sppd $s): bool => ! ($s->cost && in_array($s->cost->status, ['pending', 'approved'], true)))
+                ->pluck('id')
+                ->map(fn ($id) => (string) $id)
+                ->values()
+                ->all();
 
             $siblingOptions = $siblings->mapWithKeys(function (Sppd $sppd): array {
                 $name = e($sppd->employee?->name ?? 'Pegawai');
@@ -190,7 +228,7 @@ class CalculateSppdCost extends Page implements HasForms
 
                 $labelHtml = "<span style=\"display:inline-flex;flex-wrap:wrap;align-items:center;gap:0.375rem;\">{$nameHtml} <span class=\"text-gray-400\">-</span> {$decisionBadge} <span class=\"text-gray-400\">-</span> {$amountBadge}</span>";
 
-                return [(int) $sppd->id => $labelHtml];
+                return [(string) $sppd->id => $labelHtml];
             })->all();
 
             $schema[] = \Filament\Forms\Components\Section::make("Mode Pengisian Biaya Berdasarkan Nomor Memo ({$memoNumber})")
@@ -210,12 +248,22 @@ class CalculateSppdCost extends Page implements HasForms
                         ])
                         ->default('single')
                         ->live()
+                        ->afterStateUpdated(function ($state, \Filament\Forms\Set $set, \Filament\Forms\Get $get) use ($editableSiblingIds): void {
+                            if ($state === 'bulk_memo' && empty($get('target_sppd_ids'))) {
+                                $set('target_sppd_ids', $editableSiblingIds);
+                            }
+                        })
                         ->required(),
 
                     \Filament\Forms\Components\CheckboxList::make('target_sppd_ids')
                         ->label('Daftar Peserta Penugasan dalam Nomor Memo Ini')
                         ->helperText('Centang pegawai yang rincian biaya dan evidence-nya sama. Hilangkan centang pada pegawai yang rincian biaya atau evidence-nya berbeda (pegawai tersebut dapat diisi tersendiri dengan mode Individual).')
                         ->options($siblingOptions)
+                        ->disableOptionWhen(function (string $value) use ($siblings): bool {
+                            $sibling = $siblings->firstWhere('id', $value);
+
+                            return $sibling?->cost && in_array($sibling->cost->status, ['pending', 'approved'], true);
+                        })
                         ->allowHtml()
                         ->bulkToggleable()
                         ->columns(['default' => 1, 'md' => 2])
@@ -234,7 +282,7 @@ class CalculateSppdCost extends Page implements HasForms
         $formData = $this->form->getState();
         $applyMode = $formData['apply_mode'] ?? 'single';
         $targetIds = is_array($formData['target_sppd_ids'] ?? null)
-            ? array_values(array_unique(array_filter(array_map('intval', $formData['target_sppd_ids']))))
+            ? array_values(array_unique(array_filter(array_map('strval', $formData['target_sppd_ids']))))
             : [];
 
         $costPayload = \Illuminate\Support\Arr::except($formData, ['apply_mode', 'target_sppd_ids']);
@@ -260,9 +308,14 @@ class CalculateSppdCost extends Page implements HasForms
         }
 
         $lastCost = null;
+        $savedCount = 0;
         $requesterEmployee = auth()->user()?->employee;
 
         foreach ($targetSppds as $targetSppd) {
+            if ($targetSppd->cost && in_array($targetSppd->cost->status, ['pending', 'approved'], true)) {
+                continue;
+            }
+
             $payload = $costPayload;
             $payload['sppd_id'] = $targetSppd->id;
 
@@ -271,29 +324,26 @@ class CalculateSppdCost extends Page implements HasForms
                 $payload
             );
             $cost->recalculateTotals();
-            if ($cost->status !== 'approved') {
-                $cost->status = 'pending';
+            if (! in_array($cost->status, ['pending', 'approved'], true)) {
+                $cost->status = $cost->status === 'rejected' ? 'rejected' : 'draft';
             }
             $cost->save();
 
-            if ($cost->status === 'pending') {
-                $cost->ensureApprovalRequestExists($requesterEmployee);
-            }
-
             $lastCost = $cost;
+            $savedCount++;
         }
 
-        if ($targetSppds->count() > 1) {
+        if ($savedCount > 1) {
             $memoNumber = $this->record->businessTrip?->memo?->nomor_memo ?: ('Memo #' . $this->record->business_trip_id);
             Notification::make()
-                ->title('Perhitungan Biaya SPPD Massal (Bulk) Disimpan')
-                ->body("Rincian biaya (Rp " . number_format((float) ($lastCost?->total_cost ?? 0), 0, ',', '.') . " / orang) beserta evidence berhasil diterapkan ke {$targetSppds->count()} peserta penugasan pada No. Memo {$memoNumber} dan diajukan ke Manajer.")
+                ->title('Perhitungan Biaya SPPD Massal (Bulk) Disimpan sebagai Draf')
+                ->body("Rincian biaya (Rp " . number_format((float) ($lastCost?->total_cost ?? 0), 0, ',', '.') . " / orang) beserta evidence berhasil disimpan untuk {$savedCount} peserta penugasan pada No. Memo {$memoNumber}. Klik tombol Ajukan jika sudah siap dikirim ke Manajer & Pegawai.")
                 ->success()
                 ->send();
         } else {
             Notification::make()
-                ->title('Perhitungan Biaya SPPD Disimpan & Diajukan ke Manajer')
-                ->body('Total biaya sebesar Rp ' . number_format((float) ($lastCost?->total_cost ?? 0), 0, ',', '.') . ' telah diajukan untuk persetujuan Manajer.')
+                ->title('Perhitungan Biaya SPPD Disimpan sebagai Draf')
+                ->body('Total biaya sebesar Rp ' . number_format((float) ($lastCost?->total_cost ?? 0), 0, ',', '.') . ' telah disimpan. Klik tombol Ajukan jika sudah siap dikirim ke Manajer & Pegawai.')
                 ->success()
                 ->send();
         }

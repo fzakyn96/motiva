@@ -17,6 +17,32 @@ class ViewSppdCost extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            Actions\Action::make('submit_cost')
+                ->label('Ajukan Biaya SPPD')
+                ->icon('heroicon-o-paper-airplane')
+                ->color('success')
+                ->visible(fn (): bool => $this->getRecord()?->cost !== null
+                    && in_array($this->getRecord()->cost->status, ['draft', 'rejected'], true)
+                    && SppdCostResource::canEdit($this->getRecord()))
+                ->requiresConfirmation()
+                ->modalHeading('Ajukan Biaya SPPD untuk Persetujuan')
+                ->modalDescription('Setelah diajukan, rincian biaya SPPD tidak dapat diubah lagi dan notifikasi persetujuan akan dikirim ke Manajer serta pegawai yang ditugaskan.')
+                ->modalSubmitActionLabel('Ya, Ajukan')
+                ->action(function (): void {
+                    /** @var Sppd $sppd */
+                    $sppd = $this->getRecord();
+                    $requesterEmployee = (\Filament\Facades\Filament::auth()->user() ?? auth()->user())?->employee;
+                    $sppd->cost->ensureApprovalRequestExists($requesterEmployee);
+
+                    \Filament\Notifications\Notification::make()
+                        ->title('Biaya SPPD Berhasil Diajukan')
+                        ->body('Rincian biaya SPPD telah diajukan ke Manajer dan pegawai yang ditugaskan.')
+                        ->success()
+                        ->send();
+
+                    $this->redirect(SppdCostResource::getUrl('view', ['record' => $sppd]));
+                }),
+
             Actions\Action::make('employee_sign_cost')
                 ->label('Setujui & Tandatangani')
                 ->icon('heroicon-o-check-badge')

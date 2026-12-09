@@ -3,11 +3,14 @@
 namespace App\Filament\Admin\Resources\OvertimeRecapResource\Pages;
 
 use App\Filament\Admin\Resources\OvertimeRecapResource;
+use App\Filament\Admin\Support\HasHeaderBackAction;
 use App\Models\OvertimeRecap;
 use Filament\Resources\Pages\CreateRecord;
 
 class CreateOvertimeRecap extends CreateRecord
 {
+    use HasHeaderBackAction;
+
     protected static string $resource = OvertimeRecapResource::class;
 
     protected function mutateFormDataBeforeCreate(array $data): array

@@ -29,6 +29,27 @@ class EmployeeResource extends Resource
         return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
     }
 
+    public static function getHrWorkAreaId(): ?string
+    {
+        $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
+        if (! $user || ! $user->hasRole('HR') || $user->hasAnyRole(['Superadmin', 'Admin', 'Manager', 'Division Head'])) {
+            return null;
+        }
+
+        return $user->employee?->work_area_id ? (string) $user->employee->work_area_id : null;
+    }
+
+    public static function getEloquentQuery(): \Illuminate\Database\Eloquent\Builder
+    {
+        $query = parent::getEloquentQuery();
+        $hrAreaId = static::getHrWorkAreaId();
+        if ($hrAreaId) {
+            $query->where('work_area_id', $hrAreaId);
+        }
+
+        return $query;
+    }
+
     public static function getNavigationBadge(): ?string
     {
         $count = static::getEloquentQuery()->count();
@@ -93,7 +114,19 @@ class EmployeeResource extends Resource
                                 Forms\Components\Select::make('work_area_id')
                                     ->label('Area Kerja')
                                     ->prefixIcon('heroicon-m-map-pin')
-                                    ->relationship('workArea', 'name')
+                                    ->relationship(
+                                        'workArea',
+                                        'name',
+                                        modifyQueryUsing: function (\Illuminate\Database\Eloquent\Builder $query) {
+                                            $hrAreaId = static::getHrWorkAreaId();
+                                            if ($hrAreaId) {
+                                                $query->whereKey($hrAreaId);
+                                            }
+                                        }
+                                    )
+                                    ->default(fn () => static::getHrWorkAreaId())
+                                    ->disabled(fn (): bool => static::getHrWorkAreaId() !== null)
+                                    ->dehydrated()
                                     ->placeholder('Pilih Area Kerja')
                                     ->searchable()
                                     ->preload(),
@@ -107,7 +140,16 @@ class EmployeeResource extends Resource
                                 Forms\Components\Select::make('manager_id')
                                     ->label('Atasan Langsung (Manager / Supervisor)')
                                     ->prefixIcon('heroicon-m-user-circle')
-                                    ->relationship('manager', 'name')
+                                    ->relationship(
+                                        'manager',
+                                        'name',
+                                        modifyQueryUsing: function (\Illuminate\Database\Eloquent\Builder $query) {
+                                            $hrAreaId = static::getHrWorkAreaId();
+                                            if ($hrAreaId) {
+                                                $query->where('work_area_id', $hrAreaId);
+                                            }
+                                        }
+                                    )
                                     ->placeholder('Pilih atasan langsung')
                                     ->searchable()
                                     ->preload()
@@ -159,7 +201,7 @@ class EmployeeResource extends Resource
                                 Forms\Components\Select::make('account_role')
                                     ->label('Peran (Role) Sistem')
                                     ->prefixIcon('heroicon-m-shield-check')
-                                    ->options(fn () => \Spatie\Permission\Models\Role::orderBy('name')->pluck('name', 'name')->all())
+                                    ->options(fn () => \App\Models\Role::orderBy('name')->pluck('name', 'name')->all())
                                     ->default('Staff')
                                     ->searchable()
                                     ->required(fn (Forms\Get $get): bool => ($get('account_mode') ?? 'auto') === 'auto')
@@ -309,8 +351,8 @@ class EmployeeResource extends Resource
                     ->modalHeading('Ubah Data Pegawai')
                     ->modalWidth('4xl')
                     ->modalSubmitActionLabel('Simpan Perubahan')
-                    ->modalSubmitAction(fn (Tables\Actions\StaticAction $action) => $action->icon('heroicon-o-check-circle')->color('primary'))
-                    ->modalCancelAction(fn (Tables\Actions\StaticAction $action) => $action->label('Batal')->icon('heroicon-o-x-mark')->color('gray'))
+                    ->modalSubmitAction(fn (\Filament\Actions\StaticAction $action) => $action->icon('heroicon-o-check-circle')->color('primary'))
+                    ->modalCancelAction(fn (\Filament\Actions\StaticAction $action) => $action->label('Batal')->icon('heroicon-o-x-mark')->color('gray'))
                     ->mutateRecordDataUsing(function (array $data, Employee $record): array {
                         $user = $record->user;
                         if ($user) {
@@ -382,7 +424,7 @@ class EmployeeResource extends Resource
                 ]);
             }
 
-            if ($role !== '' && \Spatie\Permission\Models\Role::where('name', $role)->exists()) {
+            if ($role !== '' && \App\Models\Role::where('name', $role)->exists()) {
                 $user->syncRoles([$role]);
             }
 

@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class Department extends Model
 {
+    use UsesUuid;
+
     protected $fillable = ['organization_id', 'name', 'code'];
 
     protected static function booted(): void

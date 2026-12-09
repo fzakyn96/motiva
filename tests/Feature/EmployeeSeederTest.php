@@ -177,4 +177,23 @@ class EmployeeSeederTest extends TestCase
         $this->assertSame(0, Employee::whereNull('user_id')->count());
         $this->assertSame(80, Employee::whereHas('user', fn ($q) => $q->whereNotNull('username')->whereNotNull('email'))->count());
     }
+
+    public function test_snapshot_master_and_employee_seeder_is_idempotent_and_complete(): void
+    {
+        $this->seed(\Database\Seeders\SnapshotMasterAndEmployeeSeeder::class);
+        $this->seed(\Database\Seeders\SnapshotMasterAndEmployeeSeeder::class);
+
+        $this->assertSame(2, Organization::count());
+        $this->assertSame(1, Department::count());
+        $this->assertSame(38, \App\Models\Position::count());
+        $this->assertSame(5, WorkArea::count());
+        $this->assertSame(84, Employee::count());
+        $this->assertDatabaseHas('work_areas', ['code' => 'BJN', 'name' => 'Bojonegara']);
+        $this->assertDatabaseHas('work_areas', ['code' => 'BIT', 'name' => 'Bitung']);
+        $this->assertDatabaseHas('work_areas', ['code' => 'MES', 'name' => 'Medan']);
+        $this->assertDatabaseHas('work_areas', ['code' => 'SUB', 'name' => 'Surabaya']);
+        $this->assertDatabaseHas('employees', ['identity_number' => '126020049', 'name' => 'Ayodya Asa Rizdinda']);
+        $ayodya = Employee::where('identity_number', '126020049')->firstOrFail();
+        $this->assertTrue(\Illuminate\Support\Facades\Hash::check('password', $ayodya->user->password));
+    }
 }

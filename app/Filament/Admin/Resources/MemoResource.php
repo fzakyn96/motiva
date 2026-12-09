@@ -78,7 +78,7 @@ class MemoResource extends Resource
                 return true;
             }
 
-            if ($record instanceof Memo && (int) $record->creator_employee_id === (int) $employee?->id) {
+            if ($record instanceof Memo && (string) $record->creator_employee_id === (string) $employee?->id) {
                 return true;
             }
         }
@@ -103,7 +103,8 @@ class MemoResource extends Resource
         }
 
         if ($user->hasRole('HR')) {
-            return static::canView($record);
+            return in_array($record->status, ['draft', 'rejected'], true)
+                && static::canView($record);
         }
 
         if (! SppdSetting::current()->canUserCreateMemo($user)) {
@@ -111,7 +112,7 @@ class MemoResource extends Resource
         }
 
         return in_array($record->status, ['draft', 'rejected'], true)
-            && (int) $record->creator_employee_id === (int) $user->employee?->id;
+            && (string) $record->creator_employee_id === (string) $user->employee?->id;
     }
 
     public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
@@ -121,14 +122,20 @@ class MemoResource extends Resource
             return false;
         }
 
-        if ($user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
+        if ($user->hasAnyRole(['Superadmin', 'Admin'])) {
             return static::canView($record);
+        }
+
+        if ($user->hasRole('HR')) {
+            return $record instanceof Memo
+                && in_array($record->status, ['draft', 'rejected'], true)
+                && static::canView($record);
         }
 
         return SppdSetting::current()->canUserCreateMemo($user)
             && $record instanceof Memo
             && $record->status === 'draft'
-            && (int) $record->creator_employee_id === (int) $user->employee?->id;
+            && (string) $record->creator_employee_id === (string) $user->employee?->id;
     }
 
     public static function canDeleteAny(): bool
@@ -475,7 +482,7 @@ class MemoResource extends Resource
                             ->columns(['default' => 1, 'md' => 2]),
 
                         Forms\Components\Hidden::make('status')
-                            ->default('pending'),
+                            ->default('draft'),
                     ])
                     ->columns(1),
             ]);
@@ -556,9 +563,28 @@ class MemoResource extends Resource
                     ->icon('heroicon-o-eye')
                     ->button()
                     ->size('sm')
-                    ->color('warning')
+                    ->color('info')
                     ->url(fn (Memo $record) => MemoResource::getUrl('review', ['record' => $record]))
-                    ->visible(fn (Memo $record) => $record->status === 'pending'),
+                    ->visible(fn (Memo $record) => in_array($record->status, ['draft', 'pending', 'rejected'], true)),
+                Tables\Actions\Action::make('submit')
+                    ->label('Ajukan')
+                    ->icon('heroicon-o-paper-airplane')
+                    ->button()
+                    ->size('sm')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalHeading('Ajukan Memo ke Manajer')
+                    ->modalDescription('Apakah Anda yakin ingin mengajukan Memo ini ke Manajer untuk disetujui?')
+                    ->modalSubmitActionLabel('Ya, Ajukan')
+                    ->visible(fn (Memo $record) => in_array($record->status, ['draft', 'rejected'], true) && static::canEdit($record))
+                    ->action(function (Memo $record): void {
+                        $record->update(['status' => 'pending']);
+                        \Filament\Notifications\Notification::make()
+                            ->title('Memo Berhasil Diajukan')
+                            ->body('Memo telah dikirim ke Manajer untuk proses persetujuan.')
+                            ->success()
+                            ->send();
+                    }),
                 Tables\Actions\Action::make('view_review')
                     ->label('Lihat')
                     ->icon('heroicon-o-document-magnifying-glass')
@@ -566,7 +592,7 @@ class MemoResource extends Resource
                     ->size('sm')
                     ->color('primary')
                     ->url(fn (Memo $record) => MemoResource::getUrl('review', ['record' => $record]))
-                    ->visible(fn (Memo $record) => $record->status !== 'pending'),
+                    ->visible(fn (Memo $record) => $record->status === 'approved'),
                 Tables\Actions\Action::make('print')
                     ->label('Cetak')
                     ->icon('heroicon-o-printer')
@@ -596,25 +622,16 @@ class MemoResource extends Resource
                         : 'Hapus Dokumen Memo?')
                     ->modalDescription(fn (Memo $record): string => $record->status === 'approved'
                         ? 'Memo ini telah disetujui (Approved). Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait. Wajib sertakan alasan penghapusan di bawah ini.'
-                    : 'Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait (jika ada).')
-                    ->modalSubmitActionLabel(fn (Memo $record): string => $record->status === 'approved'
-                        ? 'Ya, Hapus'
-                        : 'Ya, Hapus')
-                    ->form(fn (Memo $record): array => $record->status === 'approved'
-                        ? [
-                            Forms\Components\Textarea::make('deletion_reason')
-                                ->label('Alasan Penghapusan Memo')
-                                ->placeholder('Wajib diisi: Jelaskan secara rinci alasan penghapusan Memo yang sudah disetujui ini...')
-                                ->required()
-                                ->minLength(5)
-                                ->rows(3),
-                        ]
-                        : [
-                            Forms\Components\Textarea::make('deletion_reason')
-                                ->label('Alasan Penghapusan Memo (Audit Trail)')
-                                ->placeholder('Opsional: Tambahkan catatan/alasan penghapusan untuk Audit Trail...')
-                                ->rows(2),
-                        ])
+                        : 'Menghapus Memo ini akan otomatis menghapus form pengajuan dan biaya SPPD terkait (jika ada). Wajib sertakan alasan penghapusan di bawah ini.')
+                    ->modalSubmitActionLabel('Ya, Hapus')
+                    ->form([
+                        Forms\Components\Textarea::make('deletion_reason')
+                            ->label('Alasan Penghapusan Memo')
+                            ->placeholder('Wajib diisi: Jelaskan alasan penghapusan Memo ini (minimal 5 karakter)...')
+                            ->required()
+                            ->minLength(5)
+                            ->rows(3),
+                    ])
                     ->action(function (Memo $record, array $data): void {
                         $wasApproved = $record->status === 'approved';
                         $record->deleteWithAudit(auth()->user(), $data['deletion_reason'] ?? null);

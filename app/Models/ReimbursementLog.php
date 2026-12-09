@@ -2,13 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ReimbursementLog extends Model
 {
-    use HasFactory;
+    use UsesUuid, HasFactory;
 
     protected $fillable = [
         'memo_log_id',

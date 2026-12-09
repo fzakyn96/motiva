@@ -34,16 +34,20 @@ class SppdPolicy
         }
 
         // Staff can only view their own SPPD
-        return (int) $sppd->employee_id === (int) $employee->id;
+        return (string) $sppd->employee_id === (string) $employee->id;
     }
 
     public function create(User $user): bool
     {
-        return $user->hasAnyRole(['Admin', 'Superadmin', 'HR']);
+        return $user->hasAnyRole(['Admin', 'Superadmin']);
     }
 
     public function update(User $user, Sppd $sppd): bool
     {
+        if (\App\Filament\Admin\Resources\SppdResource::hasAnyApprovalStepApproved($sppd)) {
+            return false;
+        }
+
         // HR dan Superadmin boleh mengedit SPPD
         if ($user->hasAnyRole(['Admin', 'Superadmin', 'HR'])) {
             return true;
@@ -55,7 +59,7 @@ class SppdPolicy
         }
 
         // Staff hanya bisa melakukan edit SPPD miliknya jika status SPPD masih draft DAN pengaturan mengizinkan Staff mengisi form SPPD
-        if ((int) $sppd->employee_id === (int) $employee->id) {
+        if ((string) $sppd->employee_id === (string) $employee->id) {
             return $sppd->status === 'draft' && \App\Models\SppdSetting::current()->isStaffFiller();
         }
 

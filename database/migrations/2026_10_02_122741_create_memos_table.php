@@ -12,9 +12,9 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('memos', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('department_id')->constrained();
-            $table->foreignId('creator_employee_id')->constrained('employees');
+            $table->uuid('id')->primary();
+            $table->foreignUuid('department_id')->constrained();
+            $table->foreignUuid('creator_employee_id')->constrained('employees');
             $table->string('title');
             $table->text('content');
             $table->date('date');

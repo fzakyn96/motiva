@@ -611,7 +611,10 @@
         @foreach ($evidenceItems as $item)
             <div style="page-break-before: always;">
                 <div style="font-size: 12px; font-weight: bold; text-transform: uppercase; border-bottom: 1.5px solid #000; padding-bottom: 4px; margin-bottom: 12px;">
-                    Lampiran Bukti / Evidence Perjalanan Dinas ({{ $sppd->sppd_number ?? ('SPPD #' . $sppd->id) }})
+                    Lampiran Bukti / Evidence — {{ $item['group'] }} ({{ $sppd->sppd_number ?? ('SPPD #' . $sppd->id) }})
+                    @if (! empty($item['page_label']))
+                        — {{ $item['page_label'] }}
+                    @endif
                 </div>
 
                 <div style="border: 1px solid #999; padding: 10px; page-break-inside: avoid; text-align: center;">

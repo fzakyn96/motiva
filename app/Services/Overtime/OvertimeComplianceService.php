@@ -28,7 +28,7 @@ class OvertimeComplianceService
         Carbon|string $date,
         float $hours,
         string $dayType,
-        ?int $excludeOrderId = null
+        ?string $excludeOrderId = null
     ): array {
         $setting = OvertimeSetting::current();
         $maxDaily = (float) ($setting->max_daily_hours_weekday ?: 4.0);

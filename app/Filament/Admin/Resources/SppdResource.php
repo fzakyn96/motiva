@@ -60,7 +60,37 @@ class SppdResource extends Resource
             return false;
         }
 
-        return $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        return $user->hasAnyRole(['Superadmin', 'Admin']);
+    }
+
+    public static function canPrint(Sppd $sppd, ?\App\Models\User $user = null): bool
+    {
+        if ($sppd->status === 'draft') {
+            return false;
+        }
+
+        $user = $user ?? ((\Filament\Facades\Filament::getCurrentPanel() ? \Filament\Facades\Filament::auth()->user() : null) ?? auth()->user());
+        if (! $user) {
+            return false;
+        }
+
+        $isSupervisorOnly = $user->hasRole('Supervisor')
+            && ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Division Head']);
+
+        if (! $isSupervisorOnly) {
+            return true;
+        }
+
+        if ($sppd->status === 'approved') {
+            return true;
+        }
+
+        return $sppd->approvalRequests()
+            ->whereHas('steps', function (Builder $sq): void {
+                $sq->where('status', 'approved')
+                    ->whereHas('policyStep', fn (Builder $pq) => $pq->where('resolver_class', \App\Services\Approval\Resolvers\SupervisorAuthorityResolver::class));
+            })
+            ->exists();
     }
 
     public static function canView(\Illuminate\Database\Eloquent\Model $record): bool
@@ -80,7 +110,7 @@ class SppdResource extends Resource
                 return true;
             }
             if ($employee?->work_area_id && $record->employee?->work_area_id) {
-                return (int) $employee->work_area_id === (int) $record->employee->work_area_id;
+                return (string) $employee->work_area_id === (string) $record->employee->work_area_id;
             }
 
             return true;
@@ -90,13 +120,28 @@ class SppdResource extends Resource
             return false;
         }
 
-        return (int) $record->employee_id === (int) $employee->id;
+        return (string) $record->employee_id === (string) $employee->id;
+    }
+
+    public static function hasAnyApprovalStepApproved(Sppd $sppd): bool
+    {
+        if ($sppd->status === 'approved') {
+            return true;
+        }
+
+        return $sppd->approvalRequests()
+            ->whereHas('steps', fn (Builder $sq) => $sq->where('status', 'approved'))
+            ->exists();
     }
 
     public static function canEdit(\Illuminate\Database\Eloquent\Model $record): bool
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if (! $user) {
+        if (! $user || ! $record instanceof Sppd) {
+            return false;
+        }
+
+        if (static::hasAnyApprovalStepApproved($record)) {
             return false;
         }
 
@@ -108,7 +153,7 @@ class SppdResource extends Resource
         $employee = $user->employee;
         if ($user->hasRole('HR')) {
             if ($employee?->work_area_id && $record->employee?->work_area_id) {
-                return (int) $employee->work_area_id === (int) $record->employee->work_area_id;
+                return (string) $employee->work_area_id === (string) $record->employee->work_area_id;
             }
 
             return true;
@@ -119,7 +164,7 @@ class SppdResource extends Resource
         }
 
         // Staff hanya bisa mengedit SPPD miliknya jika status masih draft DAN pengaturan mengizinkan Staff mengisi form SPPD
-        return (int) $record->employee_id === (int) $employee->id
+        return (string) $record->employee_id === (string) $employee->id
             && $record->status === 'draft'
             && \App\Models\SppdSetting::current()->isStaffFiller();
     }
@@ -720,6 +765,15 @@ class SppdResource extends Resource
                     Tables\Columns\TextColumn::make('agenda')
                         ->label('Agenda')
                         ->state(fn (Sppd $record) => $record->assignment_purpose ?: ($record->businessTrip?->memo?->agenda ?: ($record->businessTrip?->activity_name ?: '-')))
+                        ->description(function (Sppd $record): ?string {
+                            $emp = $record->employee;
+                            if (! $emp) {
+                                return null;
+                            }
+                            $pos = $emp->position?->name;
+
+                            return $pos ? "{$emp->name} ({$pos})" : $emp->name;
+                        })
                         ->searchable(query: function (Builder $query, string $search): Builder {
                             return $query->where('assignment_purpose', 'like', "%{$search}%")
                                 ->orWhereHas('businessTrip', fn ($q) => $q->where('activity_name', 'like', "%{$search}%")
@@ -795,16 +849,39 @@ class SppdResource extends Resource
                     ]),
             ])
             ->actions([
+                Tables\Actions\Action::make('submit')
+                    ->label('Ajukan')
+                    ->icon('heroicon-o-paper-airplane')
+                    ->button()
+                    ->size('sm')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalHeading('Ajukan SPPD untuk Persetujuan')
+                    ->modalDescription('Apakah Anda yakin ingin mengajukan formulir SPPD ini ke tahap persetujuan?')
+                    ->modalSubmitActionLabel('Ya, Ajukan')
+                    ->visible(fn (Sppd $record): bool => in_array($record->status, ['draft', 'rejected'], true)
+                        && $record->hasFilledForm()
+                        && static::canEdit($record))
+                    ->action(function (Sppd $record): void {
+                        $record->update(['status' => 'pending']);
+                        (new \App\Observers\SppdObserver())->ensureApprovalRequestExists($record);
+
+                        \Filament\Notifications\Notification::make()
+                            ->title('SPPD Berhasil Diajukan')
+                            ->body('Formulir SPPD telah dikirim untuk proses persetujuan.')
+                            ->success()
+                            ->send();
+                    }),
                 Tables\Actions\Action::make('review')
                     ->label(fn (Sppd $record) => $record->status === 'pending' && auth()->user()?->hasAnyRole(['Manager', 'Supervisor', 'Superadmin', 'Admin']) ? 'Review' : 'Lihat')
                     ->icon('heroicon-o-document-magnifying-glass')
                     ->button()
                     ->size('sm')
-                    ->color(fn (Sppd $record) => $record->status === 'pending' ? 'warning' : 'gray')
+                    ->color(fn (Sppd $record) => ($record->status === 'pending' && auth()->user()?->hasAnyRole(['Manager', 'Supervisor', 'Superadmin', 'Admin'])) ? 'warning' : 'primary')
                     ->url(fn (Sppd $record) => static::getUrl('review', ['record' => $record]))
-                    ->visible(fn (Sppd $record) => $record->status !== 'draft' || auth()->user()?->hasAnyRole(['Superadmin', 'Admin', 'HR'])),
+                    ->visible(fn (Sppd $record) => $record->status !== 'draft' || ($record->hasFilledForm() && auth()->user()?->hasAnyRole(['Superadmin', 'Admin', 'HR']))),
                 Tables\Actions\EditAction::make()
-                    ->label(fn (Sppd $record) => $record->status === 'draft' ? 'Isi Form SPPD' : 'Ubah')
+                    ->label(fn (Sppd $record) => $record->status === 'draft' && ! $record->hasFilledForm() ? 'Isi Form SPPD' : 'Ubah')
                     ->icon('heroicon-o-pencil-square')
                     ->button()
                     ->size('sm')
@@ -843,123 +920,84 @@ class SppdResource extends Resource
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\BulkAction::make('bulk_fill_sppd')
-                        ->label('Isi & Ajukan Form SPPD Massal')
-                        ->icon('heroicon-o-clipboard-document-check')
-                        ->color('primary')
+                    Tables\Actions\BulkAction::make('bulk_submit')
+                        ->label('Ajukan Terpilih')
+                        ->icon('heroicon-o-paper-airplane')
+                        ->color('success')
                         ->deselectRecordsAfterCompletion()
+                        ->requiresConfirmation()
+                        ->modalHeading('Ajukan SPPD Terpilih untuk Persetujuan')
+                        ->modalDescription('Pastikan seluruh formulir SPPD yang dipilih sudah diisi dengan benar sebelum diajukan.')
+                        ->modalSubmitActionLabel('Ya, Ajukan Terpilih')
                         ->visible(function (): bool {
                             $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
 
-                            return \App\Models\SppdSetting::current()->isHrFiller()
-                                && $user?->hasAnyRole(['HR', 'Admin', 'Superadmin']);
+                            return $user?->hasAnyRole(['HR', 'Admin', 'Superadmin']) ?? false;
                         })
-                        ->modalHeading('Isi & Ajukan Form SPPD Massal')
-                        ->modalDescription('Isian di bawah akan diterapkan ke seluruh SPPD berstatus Draf yang Anda pilih. Jika ada pegawai dengan jadwal atau ketentuan berbeda, jangan centang pegawai tersebut agar dapat diisi terpisah.')
-                        ->modalWidth('4xl')
-                        ->fillForm(function (\Illuminate\Support\Collection $records): array {
-                            /** @var Sppd|null $first */
-                            $first = $records->firstWhere('status', 'draft') ?? $records->first();
-                            if (! $first) {
-                                return [];
-                            }
-                            $first->loadMissing(['businessTrip.memo', 'employee']);
-                            $memo = $first->businessTrip?->memo;
-                            $trip = $first->businessTrip;
-                            $start = $first->departure_date ?? $memo?->assignment_start_date ?? $trip?->start_date;
-                            $end = $first->return_date ?? $memo?->assignment_end_date ?? $trip?->end_date ?? $start;
-                            $startStr = $start ? \Carbon\Carbon::parse($start)->format('Y-m-d') : null;
-                            $endStr = $end ? \Carbon\Carbon::parse($end)->format('Y-m-d') : $startStr;
-                            $days = ($startStr && $endStr && \Carbon\Carbon::parse($endStr)->greaterThanOrEqualTo(\Carbon\Carbon::parse($startStr)))
-                                ? \Carbon\Carbon::parse($startStr)->diffInDays(\Carbon\Carbon::parse($endStr)) + 1
-                                : ($first->total_days ?: 1);
+                        ->action(function (\Illuminate\Support\Collection $records, Tables\Actions\BulkAction $action): void {
+                            $unfilledNames = [];
+                            $invalidStatusNames = [];
+                            $unauthorizedNames = [];
+                            $eligibleSppds = [];
 
-                            return [
-                                'origin_location' => $first->origin_location ?: ($first->employee?->area ?? 'Jakarta'),
-                                'destination_location' => $first->destination_location ?: ($memo?->location ?? ($trip?->destination ?? '')),
-                                'assignment_purpose' => $first->assignment_purpose ?: ($memo?->agenda ?? ($memo?->title ?? ($trip?->activity_name ?? ''))),
-                                'departure_date' => $startStr,
-                                'departure_time' => $first->departure_time ?: '08:00',
-                                'return_date' => $endStr,
-                                'return_time' => $first->return_time ?: '17:00',
-                                'total_days' => $days,
-                                'travel_category' => $first->travel_category ?: 'Dalam Negeri',
-                                'general_travel_type' => $first->general_travel_type,
-                                'special_travel_type' => $first->special_travel_type,
-                                'transport_departure' => $first->transport_departure,
-                                'transport_arrival' => $first->transport_arrival,
-                                'transportation_mode' => $first->transportation_mode,
-                                'destination_transportation' => $first->destination_transportation ?: [],
-                            ];
-                        })
-                        ->form([
-                            Forms\Components\Grid::make(['default' => 1, 'md' => 2])
-                                ->schema([
-                                    Forms\Components\TextInput::make('origin_location')->label('6. Tempat Berangkat')->required(),
-                                    Forms\Components\TextInput::make('destination_location')->label('7. Tempat Tujuan')->required(),
-                                    Forms\Components\Textarea::make('assignment_purpose')->label('8. Maksud Perjalanan Dinas')->rows(2)->required()->columnSpanFull(),
-                                    Forms\Components\DatePicker::make('departure_date')->label('9a. Tanggal Berangkat')->required(),
-                                    Forms\Components\TextInput::make('departure_time')->label('9b. Waktu Berangkat')->default('08:00')->required(),
-                                    Forms\Components\DatePicker::make('return_date')->label('10a. Tanggal Kembali')->required(),
-                                    Forms\Components\TextInput::make('return_time')->label('10b. Waktu Kembali')->default('17:00')->required(),
-                                    Forms\Components\TextInput::make('total_days')->label('11. Lama Hari')->numeric()->required(),
-                                    Forms\Components\Select::make('travel_category')
-                                        ->label('12. Kategori Perjalanan')
-                                        ->options(['Dalam Negeri' => 'Dalam Negeri', 'Luar Negeri' => 'Luar Negeri'])
-                                        ->default('Dalam Negeri')
-                                        ->required(),
-                                    Forms\Components\Select::make('general_travel_type')
-                                        ->label('13a. Jenis Perjalanan Dinas Umum')
-                                        ->options(['Sementara' => 'Sementara', 'Tetap / Pindah' => 'Tetap / Pindah']),
-                                    Forms\Components\Select::make('special_travel_type')
-                                        ->label('13b. Jenis Perjalanan Dinas Khusus')
-                                        ->options(['Tugas Belajar' => 'Tugas Belajar', 'Detasering' => 'Detasering', 'Lainnya' => 'Lainnya']),
-                                    Forms\Components\Select::make('transport_departure')
-                                        ->label('14a. Biaya Transport Berangkat')
-                                        ->options(['Ditanggung Perusahaan' => 'Ditanggung Perusahaan', 'Reimburse' => 'Reimburse'])
-                                        ->required(),
-                                    Forms\Components\Select::make('transport_arrival')
-                                        ->label('14b. Biaya Transport Kembali')
-                                        ->options(['Ditanggung Perusahaan' => 'Ditanggung Perusahaan', 'Reimburse' => 'Reimburse'])
-                                        ->required(),
-                                    Forms\Components\Select::make('transportation_mode')
-                                        ->label('14c. Moda Transportasi')
-                                        ->options([
-                                            'Pesawat Udara' => 'Pesawat Udara',
-                                            'Kereta Api' => 'Kereta Api',
-                                            'Kendaraan Dinas' => 'Kendaraan Dinas / Operasional',
-                                            'Kendaraan Pribadi' => 'Kendaraan Pribadi',
-                                            'Travel / Bus / Umum' => 'Travel / Bus / Angkutan Umum',
-                                            'Kapal Laut' => 'Kapal Laut',
-                                        ])
-                                        ->required(),
-                                    Forms\Components\CheckboxList::make('destination_transportation')
-                                        ->label('15. Sarana Transportasi di Tempat Tujuan')
-                                        ->options([
-                                            'Penugasan = Penginapan' => 'Penugasan = Penginapan',
-                                            'Kendaraan Dinas/Operasional' => 'Kendaraan Dinas / Operasional',
-                                            'Mengatur Sendiri' => 'Mengatur Sendiri',
-                                            'Sewa Kendaraan' => 'Sewa Kendaraan',
-                                        ])
-                                        ->columns(2)
-                                        ->required()
-                                        ->minItems(1)
-                                        ->columnSpanFull(),
-                                ]),
-                        ])
-                        ->action(function (\Illuminate\Support\Collection $records, array $data): void {
-                            $submitted = 0;
                             foreach ($records as $sppd) {
-                                if (! $sppd instanceof Sppd || $sppd->status !== 'draft') {
+                                if (! $sppd instanceof Sppd) {
                                     continue;
                                 }
-                                static::submitFilledSppd($sppd, $data);
+
+                                $label = $sppd->employee?->name ?? ('SPPD #' . $sppd->id);
+
+                                if (! in_array($sppd->status, ['draft', 'rejected'], true)) {
+                                    $invalidStatusNames[] = $label;
+                                    continue;
+                                }
+
+                                if (! $sppd->hasFilledForm()) {
+                                    $unfilledNames[] = $label;
+                                    continue;
+                                }
+
+                                if (! static::canEdit($sppd)) {
+                                    $unauthorizedNames[] = $label;
+                                    continue;
+                                }
+
+                                $eligibleSppds[] = $sppd;
+                            }
+
+                            if (! empty($unfilledNames) || ! empty($invalidStatusNames) || ! empty($unauthorizedNames)) {
+                                $messages = [];
+                                if (! empty($unfilledNames)) {
+                                    $messages[] = 'Formulir SPPD belum diisi lengkap: ' . implode(', ', $unfilledNames) . '.';
+                                }
+                                if (! empty($invalidStatusNames)) {
+                                    $messages[] = 'Status SPPD bukan Draf/Ditolak: ' . implode(', ', $invalidStatusNames) . '.';
+                                }
+                                if (! empty($unauthorizedNames)) {
+                                    $messages[] = 'Tidak memiliki akses pengajuan untuk: ' . implode(', ', $unauthorizedNames) . '.';
+                                }
+
+                                \Filament\Notifications\Notification::make()
+                                    ->title('Pengajuan Massal Dibatalkan')
+                                    ->body(implode(' ', $messages) . ' Silakan lengkapi formulir atau hapus centang pada data tersebut.')
+                                    ->danger()
+                                    ->send();
+
+                                $action->halt();
+
+                                return;
+                            }
+
+                            $submitted = 0;
+                            foreach ($eligibleSppds as $sppd) {
+                                $sppd->update(['status' => 'pending']);
+                                (new \App\Observers\SppdObserver())->ensureApprovalRequestExists($sppd);
                                 $submitted++;
                             }
 
                             \Filament\Notifications\Notification::make()
-                                ->title('Pengisian Massal SPPD Selesai')
-                                ->body("{$submitted} dokumen SPPD berhasil diisi dan diajukan untuk persetujuan.")
+                                ->title('Pengajuan Massal SPPD Berhasil')
+                                ->body("{$submitted} dokumen SPPD berhasil diajukan untuk persetujuan.")
                                 ->success()
                                 ->send();
                         }),
@@ -995,16 +1033,20 @@ class SppdResource extends Resource
         ];
     }
 
-    public static function submitFilledSppd(Sppd $sppd, array $data): void
+    public static function submitFilledSppd(Sppd $sppd, array $data, bool $submit = true): void
     {
         $payload = array_intersect_key($data, array_flip(static::copyableFormFields()));
-        $payload['status'] = 'pending';
+        if ($submit) {
+            $payload['status'] = 'pending';
+        }
         $sppd->update($payload);
 
-        (new \App\Observers\SppdObserver())->ensureApprovalRequestExists($sppd);
+        if ($submit) {
+            (new \App\Observers\SppdObserver())->ensureApprovalRequestExists($sppd);
+        }
 
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-        if ($user && (int) $sppd->employee?->user_id === (int) $user->id && $user->hasConfiguredSignature()) {
+        if ($user && (string) $sppd->employee?->user_id === (string) $user->id && $user->hasConfiguredSignature()) {
             app(\App\Services\Signature\SignatureService::class)->signDocument(
                 $sppd,
                 $sppd->employee,
@@ -1066,7 +1108,10 @@ class SppdResource extends Resource
             return false;
         }
 
-        if ((int) $sppd->employee?->user_id !== (int) $user->id) {
+        $isAssignedEmployee = ((string) $sppd->employee?->user_id !== '' && (string) $sppd->employee?->user_id === (string) $user->id)
+            || ($user->employee?->id && (string) $sppd->employee_id === (string) $user->employee->id);
+
+        if (! $isAssignedEmployee) {
             return false;
         }
 
@@ -1105,9 +1150,9 @@ class SppdResource extends Resource
         return true;
     }
 
-    public static function applyFormToSiblings(Sppd $source, array $siblingIds): int
+    public static function applyFormToSiblings(Sppd $source, array $siblingIds, bool $submit = true): int
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $siblingIds))));
+        $ids = array_values(array_unique(array_filter(array_map('strval', $siblingIds))));
         if (empty($ids) || ! $source->business_trip_id) {
             return 0;
         }
@@ -1126,7 +1171,7 @@ class SppdResource extends Resource
 
         $count = 0;
         foreach ($siblings as $sibling) {
-            static::submitFilledSppd($sibling, $payload);
+            static::submitFilledSppd($sibling, $payload, $submit);
             $count++;
         }
 

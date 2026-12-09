@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class OfficialTravelRecapItem extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'official_travel_recap_id',
         'sppd_id',

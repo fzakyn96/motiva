@@ -16,7 +16,7 @@ use App\Services\Approval\ApprovalResolver;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
-use Spatie\Permission\Models\Role;
+use App\Models\Role;
 use Tests\TestCase;
 
 class ApprovalEmailNotificationTest extends TestCase
@@ -45,6 +45,7 @@ class ApprovalEmailNotificationTest extends TestCase
     public function test_pending_memo_queues_email_to_authorized_manager_and_approval_notifies_requester_and_assigned_employees(): void
     {
         $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Notification::fake();
 
         $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
@@ -148,13 +149,18 @@ class ApprovalEmailNotificationTest extends TestCase
             function (ApprovalStatusNotification $n) use ($requesterUser, $memo): bool {
                 $mail = $n->toMail($requesterUser);
                 $intro = implode("\n", $mail->introLines);
+                $rendered = (string) $mail->render();
+                $sppdUrl = \App\Filament\Admin\Resources\SppdResource::getUrl('index', panel: 'admin');
 
                 return $n->event === 'approved'
                     && $n->documentTypeLabel === 'Memo'
                     && $n->notes === 'Disetujui sesuai jadwal'
                     && $mail->subject === '[MOTIVA] Pemberitahuan Persetujuan Memo - Memo Kunjungan Site'
                     && $mail->actionUrl === route('memos.print', $memo)
-                    && str_contains($intro, 'Dengan hormat, kami informasikan bahwa pengajuan Memo untuk agenda **Memo Kunjungan Site** telah **DISETUJUI**.');
+                    && str_contains($intro, 'Dengan hormat, kami informasikan bahwa pengajuan Memo untuk agenda **Memo Kunjungan Site** telah **DISETUJUI**.')
+                    && str_contains($intro, 'Mohon segera melengkapi formulir SPPD bagi pegawai yang ditugaskan.')
+                    && str_contains($rendered, 'Lengkapi Formulir')
+                    && str_contains($rendered, $sppdUrl);
             }
         );
         // Pegawai yang ditugaskan belum mendapat email saat Memo disetujui (menunggu persetujuan Biaya SPPD)
@@ -165,6 +171,7 @@ class ApprovalEmailNotificationTest extends TestCase
     public function test_assigned_employee_receives_assignment_email_only_after_sppd_cost_is_approved(): void
     {
         $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Notification::fake();
 
         $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
@@ -242,8 +249,19 @@ class ApprovalEmailNotificationTest extends TestCase
 
         $costReq = $cost->ensureApprovalRequestExists($hrEmp);
 
-        // Sebelum Biaya SPPD disetujui, pegawai yang ditugaskan belum mendapat email penugasan
-        Notification::assertNotSentTo($assignedUser, ApprovalStatusNotification::class);
+        // Saat Biaya SPPD diajukan: Manajer mendapat email pengajuan & pegawai yang ditugaskan mendapat email persetujuan biaya SPPD (belum email penugasan)
+        Notification::assertSentTo(
+            $assignedUser,
+            ApprovalStatusNotification::class,
+            function (ApprovalStatusNotification $n) use ($assignedUser): bool {
+                $mail = $n->toMail($assignedUser);
+
+                return $n->event === 'cost_approval_requested'
+                    && $n->documentTypeLabel === 'Biaya SPPD'
+                    && $mail->actionText === 'Setujui Biaya SPPD';
+            }
+        );
+        Notification::assertNotSentTo($assignedUser, ApprovalStatusNotification::class, fn ($n) => $n->event === 'assigned');
 
         (new ApprovalResolver())->approve($costReq, $mgrEmp, 'Biaya disetujui');
 
@@ -262,6 +280,7 @@ class ApprovalEmailNotificationTest extends TestCase
     public function test_sppd_notification_for_manager_includes_employee_count_and_names(): void
     {
         $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Notification::fake();
 
         $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
@@ -358,6 +377,7 @@ class ApprovalEmailNotificationTest extends TestCase
     public function test_rejection_queues_email_with_notes_to_requester(): void
     {
         $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Notification::fake();
 
         $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
@@ -413,6 +433,7 @@ class ApprovalEmailNotificationTest extends TestCase
     public function test_spv_then_manager_and_division_head_receive_notifications_while_bdh_is_skipped(): void
     {
         $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         Notification::fake();
 
         $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
@@ -547,8 +568,8 @@ class ApprovalEmailNotificationTest extends TestCase
 
         (new ApprovalResolver())->approve($reqSppd, $spv, 'OK SPV');
 
-        // Step 2: Manager receives email after SPV approves
-        Notification::assertSentTo($mgrUser, ApprovalStatusNotification::class, fn ($n) => $n->event === 'submitted');
+        // Step 2: Manager receives SPPD email after SPV approves
+        Notification::assertSentTo($mgrUser, ApprovalStatusNotification::class, fn ($n) => $n->event === 'submitted' && $n->documentTypeLabel === 'SPPD');
 
         (new ApprovalResolver())->approve($reqSppd->fresh(), $mgr, 'OK Manager');
 
@@ -568,8 +589,8 @@ class ApprovalEmailNotificationTest extends TestCase
         $recapReq = BusinessTrip::createRecapApprovalFor($recap, $staff, $dept->id);
 
         (new ApprovalResolver())->approve($recapReq->fresh(), $mgr, 'OK Mgr Recap');
-        // Step next is BDH -> BDH must NOT receive email
-        Notification::assertNotSentTo($bdhUser, ApprovalStatusNotification::class);
+        // Step next is BDH (Division Head Perkasa) -> MUST receive email
+        Notification::assertSentTo($bdhUser, ApprovalStatusNotification::class, fn ($n) => $n->event === 'submitted' && $n->documentTypeLabel === 'Rekap Perjalanan Dinas');
 
         (new ApprovalResolver())->approve($recapReq->fresh(), $bdh, 'OK BDH');
         // Step next is Division Head -> Division Head MUST receive email
@@ -577,5 +598,545 @@ class ApprovalEmailNotificationTest extends TestCase
 
         (new ApprovalResolver())->approve($recapReq->fresh(), $divHead, 'OK DivHead');
         Notification::assertSentTo($staffUser, ApprovalStatusNotification::class, fn ($n) => $n->event === 'approved' && $n->documentTypeLabel === 'Rekap Perjalanan Dinas');
+    }
+
+    public function test_sppd_email_shows_submitter_as_requester_and_filters_subordinates_per_supervisor(): void
+    {
+        $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'IT', 'code' => 'MESI']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+        $spvPos = Position::create(['name' => 'Supervisor', 'code' => 'SPV', 'level' => 2]);
+        $hrPos = Position::create(['name' => 'HR', 'code' => 'HR', 'level' => 3]);
+
+        $hrUser = User::factory()->create(['name' => 'Maria Ulfah', 'email' => 'maria@motiva.test']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $hrPos->id,
+            'name' => 'Maria Ulfah',
+            'identity_number' => 'EMP-HR-01',
+        ]);
+
+        $spvAUser = User::factory()->create(['name' => 'Ikhsan Aditya', 'email' => 'ikhsan@motiva.test']);
+        $spvAUser->assignRole('Supervisor');
+        $spvA = Employee::create([
+            'user_id' => $spvAUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $spvPos->id,
+            'name' => 'Ikhsan Aditya',
+            'identity_number' => 'EMP-SPV-A',
+        ]);
+
+        $spvBUser = User::factory()->create(['name' => 'Didiet', 'email' => 'didiet@motiva.test']);
+        $spvBUser->assignRole('Supervisor');
+        $spvB = Employee::create([
+            'user_id' => $spvBUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $spvPos->id,
+            'name' => 'Didiet',
+            'identity_number' => 'EMP-SPV-B',
+        ]);
+
+        $staff1User = User::factory()->create(['name' => 'Pegawai Satu', 'email' => 'pegawai1@motiva.test']);
+        $staff1User->assignRole('Staff');
+        $staff1 = Employee::create([
+            'user_id' => $staff1User->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvA->id,
+            'name' => 'Pegawai Satu',
+            'identity_number' => 'EMP-STF-1',
+        ]);
+
+        $staff2User = User::factory()->create(['name' => 'Pegawai Dua', 'email' => 'pegawai2@motiva.test']);
+        $staff2User->assignRole('Staff');
+        $staff2 = Employee::create([
+            'user_id' => $staff2User->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvB->id,
+            'name' => 'Pegawai Dua',
+            'identity_number' => 'EMP-STF-2',
+        ]);
+
+        $trip = BusinessTrip::create([
+            'activity_name' => 'Audit Lapangan',
+            'destination' => 'Lampung',
+            'start_date' => '2026-04-06',
+            'end_date' => '2026-04-10',
+        ]);
+
+        $sppd1 = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $staff1->id,
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-04-06',
+            'return_date' => '2026-04-10',
+            'status' => 'draft',
+        ]);
+        $sppd2 = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $staff2->id,
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-04-06',
+            'return_date' => '2026-04-10',
+            'status' => 'draft',
+        ]);
+
+        $this->actingAs($hrUser);
+        $sppd1->update(['status' => 'pending']);
+        $sppd2->update(['status' => 'pending']);
+
+        Notification::assertSentTo(
+            $spvAUser,
+            ApprovalStatusNotification::class,
+            function (ApprovalStatusNotification $n) use ($spvAUser): bool {
+                $mail = $n->toMail($spvAUser);
+                $intro = implode("\n", $mail->introLines);
+
+                return $n->event === 'submitted'
+                    && $n->documentTypeLabel === 'SPPD'
+                    && $n->requesterName === 'Maria Ulfah'
+                    && ($n->details['Jumlah Pegawai'] ?? null) === '1 orang'
+                    && ($n->details['Nama Pegawai'] ?? null) === 'Pegawai Satu'
+                    && str_contains($mail->subject, ' - Audit Lapangan')
+                    && str_contains($intro, 'untuk agenda **Audit Lapangan**');
+            }
+        );
+
+        Notification::assertSentTo(
+            $spvBUser,
+            ApprovalStatusNotification::class,
+            function (ApprovalStatusNotification $n): bool {
+                return $n->event === 'submitted'
+                    && $n->documentTypeLabel === 'SPPD'
+                    && $n->requesterName === 'Maria Ulfah'
+                    && ($n->details['Jumlah Pegawai'] ?? null) === '1 orang'
+                    && ($n->details['Nama Pegawai'] ?? null) === 'Pegawai Dua';
+            }
+        );
+    }
+
+    public function test_sppd_manager_approval_notifies_memo_creator_to_adjust_sppd_cost(): void
+    {
+        $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'IT', 'code' => 'MESI']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $hrPos = Position::create(['name' => 'HR', 'code' => 'HR', 'level' => 3]);
+
+        $hrUser = User::factory()->create(['name' => 'Maria Ulfah', 'email' => 'maria.memo@motiva.test']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $hrPos->id,
+            'name' => 'Maria Ulfah',
+            'identity_number' => 'EMP-HR-MEMO',
+        ]);
+
+        $mgrUser = User::factory()->create(['name' => 'Manajer Area', 'email' => 'mgr.area@motiva.test']);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'user_id' => $mgrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'Manajer Area',
+            'identity_number' => 'EMP-MGR-AREA',
+        ]);
+
+        $staffUser = User::factory()->create(['name' => 'Pegawai Dinas', 'email' => 'pegawai.dinas@motiva.test']);
+        $staffUser->assignRole('Staff');
+        $staffEmp = Employee::create([
+            'user_id' => $staffUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $mgrEmp->id,
+            'name' => 'Pegawai Dinas',
+            'identity_number' => 'EMP-DINAS-1',
+        ]);
+
+        $memo = Memo::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'creator_employee_id' => $hrEmp->id,
+            'nomor_memo' => '0010/MEMO/MESI/JKT/12/2026',
+            'title' => 'Kunjungan Lampung',
+            'agenda' => 'Kunjungan Lampung',
+            'content' => 'Isi memo kunjungan Lampung',
+            'date' => '2026-12-03',
+            'status' => 'approved',
+        ]);
+
+        $trip = BusinessTrip::create([
+            'memo_id' => $memo->id,
+            'activity_name' => 'Kunjungan Lampung',
+            'destination' => 'Lampung',
+            'start_date' => '2026-12-05',
+            'end_date' => '2026-12-06',
+        ]);
+
+        $sppd = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $staffEmp->id,
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-12-05',
+            'return_date' => '2026-12-06',
+            'status' => 'pending',
+        ]);
+
+        $req = $sppd->approvalRequests()->firstOrFail();
+        (new ApprovalResolver())->approve($req, $mgrEmp, 'Disetujui Manajer');
+
+        Notification::assertSentTo(
+            $hrUser,
+            ApprovalStatusNotification::class,
+            function (ApprovalStatusNotification $n) use ($hrUser): bool {
+                $mail = $n->toMail($hrUser);
+                $intro = implode("\n", $mail->introLines);
+                $rendered = (string) $mail->render();
+
+                return $n->event === 'approved'
+                    && $n->documentTypeLabel === 'SPPD'
+                    && str_contains($mail->subject, ' - Kunjungan Lampung')
+                    && str_contains($intro, 'untuk agenda **Kunjungan Lampung**')
+                    && str_contains($intro, 'Pegawai Dinas')
+                    && str_contains($intro, 'menyesuaikan biaya perjalanan dinas')
+                    && str_contains($rendered, 'Sesuaikan Biaya SPPD');
+            }
+        );
+    }
+
+    public function test_manager_sppd_email_only_lists_employees_whose_supervisor_has_approved(): void
+    {
+        Notification::fake();
+
+        foreach (['Manager', 'Supervisor'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+
+        $org = Organization::create(['name' => 'PT Perkasa', 'code' => 'PKJ']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'MESI', 'code' => 'MESI']);
+        $area = \App\Models\WorkArea::create(['code' => 'AREA-SPV', 'name' => 'Area Lampung', 'department_id' => $dept->id]);
+
+        $mgrPos = Position::create(['name' => 'Manajer Area', 'code' => 'MGR', 'level' => 1]);
+        $spvPos = Position::create(['name' => 'Supervisor', 'code' => 'SPV', 'level' => 2]);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $mgrUser = User::factory()->create(['name' => 'M Nuramzan Iftari', 'email' => 'mgr.lampung@example.com']);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $mgrPos->id,
+            'user_id' => $mgrUser->id,
+            'name' => 'M Nuramzan Iftari',
+            'identity_number' => 'MGR-LMP-01',
+        ]);
+        $area->update(['coordinator_employee_id' => $mgrEmp->id]);
+
+        $spvAUser = User::factory()->create(['name' => 'Supervisor A', 'email' => 'spv.a@example.com']);
+        $spvAUser->assignRole('Supervisor');
+        $spvAEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $spvPos->id,
+            'user_id' => $spvAUser->id,
+            'name' => 'Supervisor A',
+            'identity_number' => 'SPV-A-01',
+        ]);
+
+        $spvBUser = User::factory()->create(['name' => 'Supervisor B', 'email' => 'spv.b@example.com']);
+        $spvBUser->assignRole('Supervisor');
+        $spvBEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $spvPos->id,
+            'user_id' => $spvBUser->id,
+            'name' => 'Supervisor B',
+            'identity_number' => 'SPV-B-01',
+        ]);
+
+        $empA = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvAEmp->id,
+            'name' => 'Muhajirin',
+            'identity_number' => 'STF-A-01',
+        ]);
+
+        $empB = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'work_area_id' => $area->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvBEmp->id,
+            'name' => 'Chairunnisa',
+            'identity_number' => 'STF-B-01',
+        ]);
+
+        $memo = Memo::create([
+            'department_id' => $dept->id,
+            'creator_employee_id' => $mgrEmp->id,
+            'to_recipient' => 'Manager',
+            'agenda' => 'Sinkronisasi Data Laporan Aset',
+            'content' => 'Isi memo',
+            'status' => 'approved',
+        ]);
+        $trip = BusinessTrip::create([
+            'memo_id' => $memo->id,
+            'activity_name' => 'Sinkronisasi Data Laporan Aset',
+            'destination' => 'Lampung',
+            'start_date' => '2026-04-06',
+            'end_date' => '2026-04-10',
+        ]);
+
+        $sppdA = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $empA->id,
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-04-06',
+            'return_date' => '2026-04-10',
+            'status' => 'pending',
+        ]);
+        $sppdB = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $empB->id,
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-04-06',
+            'return_date' => '2026-04-10',
+            'status' => 'pending',
+        ]);
+
+        // Supervisor A menyetujui SPPD Muhajirin; SPPD Chairunnisa masih menunggu Supervisor B
+        $reqA = $sppdA->approvalRequests()->firstOrFail();
+        (new ApprovalResolver())->approve($reqA, $spvAEmp, 'OK SPV A');
+
+        Notification::assertSentTo(
+            $mgrUser,
+            ApprovalStatusNotification::class,
+            function (ApprovalStatusNotification $n): bool {
+                return $n->event === 'submitted'
+                    && $n->documentTypeLabel === 'SPPD'
+                    && ($n->details['Jumlah Pegawai'] ?? null) === '1 orang'
+                    && ($n->details['Nama Pegawai'] ?? null) === 'Muhajirin'
+                    && ! str_contains((string) ($n->details['Nama Pegawai'] ?? ''), 'Chairunnisa');
+            }
+        );
+    }
+
+    public function test_official_travel_recap_notifies_division_head_perkasa_and_pgn_sequentially(): void
+    {
+        $this->seedRoles();
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        Notification::fake();
+
+        $pgnOrg = Organization::create(['name' => 'PT PGN', 'code' => 'PGN']);
+        $pkjOrg = Organization::create(['name' => 'PT Perkasa', 'code' => 'PKJ']);
+        $dept = Department::create(['organization_id' => $pkjOrg->id, 'name' => 'MESI', 'code' => 'MESI']);
+
+        $hrPos = Position::create(['name' => 'HR Officer', 'code' => 'HRO', 'level' => 3]);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+        $bdhPos = Position::create(['name' => 'Business Division Head', 'code' => 'BDH-PKJ', 'level' => 0]);
+        $divPos = Position::create(['name' => 'Division Head', 'code' => 'DIV-PGN', 'level' => 0]);
+
+        $hrUser = User::factory()->create(['email' => 'hr.recap@motiva.test', 'name' => 'Maria Ulfah']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $pkjOrg->id,
+            'department_id' => $dept->id,
+            'position_id' => $hrPos->id,
+            'name' => 'Maria Ulfah',
+            'identity_number' => 'EMP-HR-RPD',
+        ]);
+
+        $mgrUser = User::factory()->create(['email' => 'mgr.recap@motiva.test', 'name' => 'M Nuramzan Iftari']);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'user_id' => $mgrUser->id,
+            'organization_id' => $pkjOrg->id,
+            'department_id' => $dept->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'M Nuramzan Iftari',
+            'identity_number' => 'EMP-MGR-RPD',
+        ]);
+
+        $bdhUser = User::factory()->create(['email' => 'bdh.perkasa@motiva.test', 'name' => 'Div Head Perkasa']);
+        $bdhUser->assignRole('Division Head');
+        $bdhEmp = Employee::create([
+            'user_id' => $bdhUser->id,
+            'organization_id' => $pkjOrg->id,
+            'department_id' => $dept->id,
+            'position_id' => $bdhPos->id,
+            'name' => 'Div Head Perkasa',
+            'identity_number' => 'EMP-BDH-PKJ',
+        ]);
+
+        $pgnDivUser = User::factory()->create(['email' => 'div.pgn@motiva.test', 'name' => 'Div Head PGN']);
+        $pgnDivUser->assignRole('Division Head');
+        $pgnDivEmp = Employee::create([
+            'user_id' => $pgnDivUser->id,
+            'organization_id' => $pgnOrg->id,
+            'department_id' => $dept->id,
+            'position_id' => $divPos->id,
+            'name' => 'Div Head PGN',
+            'identity_number' => 'EMP-DIV-PGN',
+        ]);
+
+        $recap = \App\Models\OfficialTravelRecap::create([
+            'creator_id' => $hrUser->id,
+            'recap_number' => '0001/RPD/MESI/JKT/12/2026',
+            'period_label' => 'Desember 2026',
+            'work_name' => 'Pekerjaan MESI',
+            'total_work_cost' => 2400000,
+            'manfee_percent' => 10,
+            'manfee_amount' => 240000,
+            'grand_total' => 2640000,
+        ]);
+
+        $this->actingAs($hrUser);
+        \App\Filament\Admin\Support\RecapTableSupport::submitRecapRecord($recap);
+
+        // Step 1: Manajer menerima email dengan Total Tagihan = Rp 2.640.000
+        Notification::assertSentTo(
+            $mgrUser,
+            ApprovalStatusNotification::class,
+            fn (ApprovalStatusNotification $n): bool => $n->event === 'submitted'
+                && $n->documentTypeLabel === 'Rekap Perjalanan Dinas'
+                && ($n->details['Total Tagihan'] ?? null) === 'Rp 2.640.000'
+        );
+
+        // Step 2: Manajer menyetujui -> Division Head Perkasa menerima notifikasi email
+        $req = \App\Filament\Admin\Support\RecapTableSupport::latestApproval($recap);
+        (new ApprovalResolver())->approve($req, $mgrEmp, 'OK Manajer');
+
+        Notification::assertSentTo(
+            $bdhUser,
+            ApprovalStatusNotification::class,
+            fn (ApprovalStatusNotification $n): bool => $n->event === 'submitted'
+                && $n->documentTypeLabel === 'Rekap Perjalanan Dinas'
+                && ($n->details['Total Tagihan'] ?? null) === 'Rp 2.640.000'
+        );
+
+        // Step 3: Division Head Perkasa menyetujui -> Division Head PGN menerima notifikasi email
+        (new ApprovalResolver())->approve($req->fresh(), $bdhEmp, 'OK Perkasa');
+
+        Notification::assertSentTo(
+            $pgnDivUser,
+            ApprovalStatusNotification::class,
+            fn (ApprovalStatusNotification $n): bool => $n->event === 'submitted'
+                && $n->documentTypeLabel === 'Rekap Perjalanan Dinas'
+                && ($n->details['Total Tagihan'] ?? null) === 'Rp 2.640.000'
+        );
+    }
+
+    public function test_assigned_employee_who_already_approved_sppd_cost_receives_no_email_notifications(): void
+    {
+        $this->seedRoles();
+        Notification::fake();
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'PGN']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'IT', 'code' => 'MESI']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 3]);
+        $mgrPos = Position::create(['name' => 'Manager', 'code' => 'MGR', 'level' => 1]);
+
+        $hrUser = User::factory()->create(['email' => 'hr.nosend@motiva.test']);
+        $hrUser->assignRole('HR');
+        $hrEmp = Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'name' => 'HR Pengaju',
+            'identity_number' => 'EMP-HR-NS',
+        ]);
+
+        $mgrUser = User::factory()->create(['email' => 'mgr.nosend@motiva.test']);
+        $mgrUser->assignRole('Manager');
+        $mgrEmp = Employee::create([
+            'user_id' => $mgrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $mgrPos->id,
+            'name' => 'Manager Penyetuju',
+            'identity_number' => 'EMP-MGR-NS',
+        ]);
+
+        $assignedUser = User::factory()->create(['email' => 'pegawai.nosend@motiva.test']);
+        $assignedUser->assignRole('Staff');
+        $assignedEmp = Employee::create([
+            'user_id' => $assignedUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'name' => 'Pegawai Sudah Setuju',
+            'identity_number' => 'EMP-ASN-NS',
+        ]);
+
+        $trip = BusinessTrip::create([
+            'activity_name' => 'Kunjungan Lapangan',
+            'destination' => 'Lampung',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-03',
+        ]);
+        $sppd = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $assignedEmp->id,
+            'sppd_number' => '0010/SPPD/MESI/12/2026',
+            'destination_location' => 'Lampung',
+            'departure_date' => '2026-12-01',
+            'return_date' => '2026-12-03',
+            'total_days' => 3,
+            'status' => 'approved',
+        ]);
+        $cost = \App\Models\SppdCost::create([
+            'sppd_id' => $sppd->id,
+            'creator_id' => $hrUser->id,
+            'official_days' => 3,
+            'total_cost' => 1200000,
+            'status' => 'draft',
+        ]);
+
+        // Pegawai yang ditugaskan sudah menyetujui / menandatangani biaya SPPD terlebih dahulu
+        app(\App\Services\Signature\SignatureService::class)->signDocument(
+            $cost,
+            $assignedEmp,
+            'requester',
+            'Menyetujui rincian biaya',
+            $assignedUser
+        );
+
+        $costReq = $cost->ensureApprovalRequestExists($hrEmp);
+
+        // Saat diajukan: Manajer menerima email, tetapi pegawai yang sudah setuju tidak dikirimi email
+        Notification::assertSentTo($mgrUser, ApprovalStatusNotification::class);
+        Notification::assertNotSentTo($assignedUser, ApprovalStatusNotification::class);
+
+        // Saat disetujui Manajer: pegawai yang sudah setuju tetap tidak dikirimi email apapun
+        (new ApprovalResolver())->approve($costReq, $mgrEmp, 'Disetujui Manajer');
+        Notification::assertNotSentTo($assignedUser, ApprovalStatusNotification::class);
     }
 }

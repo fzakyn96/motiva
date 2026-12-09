@@ -3,6 +3,7 @@
 namespace App\Filament\Admin\Resources;
 
 use App\Filament\Admin\Resources\OvertimeRecapResource\Pages;
+use App\Filament\Admin\Support\RecapTableSupport;
 use App\Models\Department;
 use App\Models\OvertimeRecap;
 use App\Models\OvertimeRecapItem;
@@ -23,19 +24,43 @@ class OvertimeRecapResource extends Resource
 
     protected static ?string $navigationGroup = 'Keuangan';
 
-    protected static ?string $navigationLabel = 'Rekap Bulanan Lembur';
+    protected static ?string $navigationLabel = 'Rekap Biaya Lembur';
 
     protected static ?string $slug = 'overtime-recaps';
 
     protected static ?string $modelLabel = 'Rekap Lembur';
 
-    protected static ?string $pluralModelLabel = 'Rekapitulasi Biaya Lembur';
+    protected static ?string $pluralModelLabel = 'Rekap Biaya Lembur';
 
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 5;
+
+    public static function getNavigationBadge(): ?string
+    {
+        $count = static::getEloquentQuery()->count();
+
+        return $count > 0 ? (string) $count : null;
+    }
+
+    public static function getNavigationBadgeColor(): ?string
+    {
+        return 'info';
+    }
+
+    public static function getNavigationBadgeTooltip(): ?string
+    {
+        return 'Total Rekap Biaya Lembur';
+    }
 
     protected static function currentUser(): ?\App\Models\User
     {
         return (\Filament\Facades\Filament::getCurrentPanel() ? \Filament\Facades\Filament::auth()->user() : null) ?? auth()->user();
+    }
+
+    public static function shouldRegisterNavigation(): bool
+    {
+        $user = static::currentUser();
+
+        return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR']);
     }
 
     public static function canViewAny(): bool
@@ -45,18 +70,30 @@ class OvertimeRecapResource extends Resource
         return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Division Head', 'Supervisor']);
     }
 
-    public static function canCreate(): bool
+    public static function canManageRecap(): bool
     {
         $user = static::currentUser();
 
         return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR']);
     }
 
+    public static function canCreate(): bool
+    {
+        return false;
+    }
+
     public static function canDelete(\Illuminate\Database\Eloquent\Model $record): bool
     {
         $user = static::currentUser();
+        if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
+            return false;
+        }
 
-        return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        if ($user->hasAnyRole(['Superadmin', 'Admin'])) {
+            return true;
+        }
+
+        return RecapTableSupport::latestApproval($record)?->status !== 'approved';
     }
 
     public static function form(Form $form): Form
@@ -115,8 +152,38 @@ class OvertimeRecapResource extends Resource
                             ->label('Judul Rekap')
                             ->weight('bold'),
                         Infolists\Components\TextEntry::make('period_label')
-                            ->label('Periode')
-                            ->state(fn (OvertimeRecap $record): string => sprintf('%02d / %d', $record->period_month, $record->period_year)),
+                            ->label('Periode'),
+                        Infolists\Components\TextEntry::make('approval_status')
+                            ->label('Status Persetujuan')
+                            ->badge()
+                            ->state(function (OvertimeRecap $record): string {
+                                $req = RecapTableSupport::latestApproval($record);
+                                if (! $req) {
+                                    return 'Belum Diajukan';
+                                }
+
+                                if ($req->status === 'approved') {
+                                    return 'Disetujui';
+                                }
+                                if ($req->status === 'rejected') {
+                                    return 'Ditolak';
+                                }
+
+                                $resolverClass = $req->currentStep()?->policyStep?->resolver_class;
+                                if ($resolverClass === \App\Services\Approval\Resolvers\BusinessDivisionHeadAuthorityResolver::class) {
+                                    return 'Menunggu Division Head Perkasa';
+                                }
+
+                                return $resolverClass === \App\Services\Approval\Resolvers\DivisionHeadAuthorityResolver::class
+                                    ? 'Menunggu Division Head'
+                                    : 'Menunggu Pemeriksaan Manajer';
+                            })
+                            ->color(fn (string $state): string => match ($state) {
+                                'Disetujui' => 'success',
+                                'Ditolak' => 'danger',
+                                'Menunggu Division Head Perkasa', 'Menunggu Pemeriksaan Manajer', 'Menunggu Division Head' => 'warning',
+                                default => 'gray',
+                            }),
                         Infolists\Components\TextEntry::make('total_shift_amount')
                             ->label('Total Lembur Shift')
                             ->formatStateUsing(fn ($state): string => 'Rp ' . number_format((float) $state, 0, ',', '.')),
@@ -185,6 +252,8 @@ class OvertimeRecapResource extends Resource
                             })
                             ->columnSpanFull(),
                     ]),
+
+                RecapTableSupport::signatureVerificationInfolistSection(),
             ]);
     }
 
@@ -196,7 +265,7 @@ class OvertimeRecapResource extends Resource
                 Tables\Columns\Layout\Split::make([
                     Tables\Columns\TextColumn::make('period_month')
                         ->label('Periode')
-                        ->formatStateUsing(fn (OvertimeRecap $record): string => sprintf('%02d / %d', $record->period_month, $record->period_year))
+                        ->formatStateUsing(fn (OvertimeRecap $record): string => $record->period_label)
                         ->weight('bold')
                         ->grow(false),
                     Tables\Columns\TextColumn::make('title')
@@ -209,6 +278,7 @@ class OvertimeRecapResource extends Resource
                         ->badge()
                         ->color('success')
                         ->grow(false),
+                    RecapTableSupport::statusColumn()->grow(false),
                 ])->from('md'),
 
                 Tables\Columns\Layout\Panel::make([
@@ -236,25 +306,18 @@ class OvertimeRecapResource extends Resource
             ->filters([
                 \App\Filament\Admin\Support\RecapTableSupport::monthYearFilter('created_at'),
             ])
-            ->actions([
-                Tables\Actions\ViewAction::make()
-                    ->label('Lihat')
-                    ->icon('heroicon-o-eye')
-                    ->button()
-                    ->size('sm')
-                    ->color('primary'),
-                Tables\Actions\Action::make('print')
-                    ->label('Cetak PDF')
-                    ->icon('heroicon-o-printer')
-                    ->button()
-                    ->size('sm')
-                    ->color('info')
-                    ->url(fn (OvertimeRecap $record): string => route('overtime-recaps.print', $record))
-                    ->openUrlInNewTab(),
-                Tables\Actions\DeleteAction::make()
-                    ->button()
-                    ->size('sm'),
-            ])
+            ->actions(array_merge(
+                RecapTableSupport::actions('overtime-recaps.print', false),
+                [
+                    Tables\Actions\DeleteAction::make()
+                        ->label('Hapus')
+                        ->icon('heroicon-o-trash')
+                        ->color('danger')
+                        ->button()
+                        ->size('sm')
+                        ->visible(fn (OvertimeRecap $record): bool => static::canDelete($record)),
+                ]
+            ))
             ->defaultSort('id', 'desc');
     }
 

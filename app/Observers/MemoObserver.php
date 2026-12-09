@@ -70,7 +70,7 @@ class MemoObserver
 
             if (! $areaCode && ! empty($memo->participants) && is_array($memo->participants)) {
                 $firstParticipantId = is_array($memo->participants[0]) ? ($memo->participants[0]['employee_id'] ?? null) : $memo->participants[0];
-                if (is_numeric($firstParticipantId)) {
+                if ($firstParticipantId && \Illuminate\Support\Str::isUuid((string) $firstParticipantId)) {
                     $areaCode = \App\Models\Employee::with('workArea')->find($firstParticipantId)?->workArea?->code;
                 }
             }
@@ -94,6 +94,27 @@ class MemoObserver
      */
     public function created(Memo $memo): void
     {
+        if ($memo->status === 'pending') {
+            $this->ensureApprovalRequestSubmitted($memo);
+        }
+
+        // Hanya generate SPPD jika memo langsung berstatus approved (misal seeder/manual)
+        if ($memo->status === 'approved') {
+            $this->generateSppdForParticipants($memo);
+        }
+    }
+
+    protected function ensureApprovalRequestSubmitted(Memo $memo): void
+    {
+        $existingPending = \App\Models\ApprovalRequest::where('document_type', Memo::class)
+            ->where('document_id', $memo->id)
+            ->where('status', 'pending')
+            ->exists();
+
+        if ($existingPending) {
+            return;
+        }
+
         $policy = \App\Models\ApprovalPolicy::firstOrCreate(
             ['model_type' => \App\Models\Memo::class],
             ['name' => 'Memo Default Policy']
@@ -125,11 +146,6 @@ class MemoObserver
 
             app(\App\Services\Approval\ApprovalNotificationService::class)->notifyPendingApprovers($request);
         }
-
-        // Hanya generate SPPD jika memo langsung berstatus approved (misal seeder/manual)
-        if ($memo->status === 'approved') {
-            $this->generateSppdForParticipants($memo);
-        }
     }
 
     /**
@@ -137,6 +153,9 @@ class MemoObserver
      */
     public function updated(Memo $memo): void
     {
+        if ($memo->wasChanged('status') && $memo->status === 'pending') {
+            $this->ensureApprovalRequestSubmitted($memo);
+        }
         // Hanya generate SPPD kepada peserta penugasan ketika memo telah disetujui manajer
         if ($memo->status === 'approved') {
             $this->generateSppdForParticipants($memo);
@@ -180,7 +199,7 @@ class MemoObserver
         foreach ($participants as $participant) {
             $employeeId = is_array($participant) ? ($participant['employee_id'] ?? null) : $participant;
 
-            $employee = is_numeric($employeeId)
+            $employee = ($employeeId && \Illuminate\Support\Str::isUuid((string) $employeeId))
                 ? \App\Models\Employee::find($employeeId)
                 : \App\Models\Employee::where('name', $employeeId)
                     ->orWhere('identity_number', $employeeId)

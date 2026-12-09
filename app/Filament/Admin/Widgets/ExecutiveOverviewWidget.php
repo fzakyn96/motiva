@@ -71,9 +71,13 @@ class ExecutiveOverviewWidget extends Widget
                         ->orWhereHasMorph('document', [Memo::class], fn (Builder $mq) => $mq->whereHas('creator', fn (Builder $cq) => $cq->where('work_area_id', $employee->work_area_id)));
                 });
 
-                $pendingSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
-                    $q->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
-                });
+                if ($isSupervisorOnly) {
+                    SppdApprovalResource::applySupervisorSubordinateScope($pendingSppd, $employee);
+                } else {
+                    $pendingSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
+                        $q->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
+                    });
+                }
 
                 $pendingSppdCost->whereHasMorph('document', [SppdCost::class], function (Builder $q) use ($employee) {
                     $q->whereHas('sppd.employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
@@ -112,7 +116,11 @@ class ExecutiveOverviewWidget extends Widget
                 };
 
                 $filterMemoByEmp($pendingMemo);
-                $filterByEmp($pendingSppd, Sppd::class);
+                if ($isSupervisorOnly) {
+                    SppdApprovalResource::applySupervisorSubordinateScope($pendingSppd, $employee);
+                } else {
+                    $filterByEmp($pendingSppd, Sppd::class);
+                }
 
                 $pendingSppdCost->whereHasMorph('document', [SppdCost::class], function (Builder $q) use ($employee) {
                     $q->whereHas('sppd.employee', function (Builder $eq) use ($employee) {
@@ -138,6 +146,12 @@ class ExecutiveOverviewWidget extends Widget
         $cntPendingOvertime = OvertimeApprovalResource::canViewAny()
             ? OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count()
             : 0;
+        if (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()) {
+            $cntPendingOvertime += \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
+                \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery(),
+                $user
+            );
+        }
 
         $totalPending = match (true) {
             $isSupervisorOnly => $cntPendingSppd,
@@ -150,7 +164,9 @@ class ExecutiveOverviewWidget extends Widget
 
         // 2. SPPD Stats (respecting Dashboard period & work area filter)
         $sppdQuery = Sppd::query();
-        if ($filterWorkAreaId) {
+        if ($isSupervisorOnly && $employee) {
+            $sppdQuery->whereHas('employee', fn (Builder $q) => SppdApprovalResource::applySupervisorEmployeeFilter($q, $employee));
+        } elseif ($filterWorkAreaId) {
             $sppdQuery->whereHas('employee', fn (Builder $q) => $q->where('work_area_id', $filterWorkAreaId));
         } elseif (! $isAllAccess && $employee) {
             $sppdQuery->whereHas('employee', function (Builder $q) use ($employee) {
@@ -184,7 +200,10 @@ class ExecutiveOverviewWidget extends Widget
         // 4. Rekap Tiket & Akomodasi vs Rekap Perjalanan Dinas (terpisah)
         $transportQuery = TransportAccommodationRecap::query();
         $travelQuery = OfficialTravelRecap::query();
-        if (! $isAllAccess && $employee?->department_id) {
+        if ($filterWorkAreaId) {
+            $this->applyRecapWorkAreaFilter($transportQuery, $filterWorkAreaId, hasJsonSppdIds: true);
+            $this->applyRecapWorkAreaFilter($travelQuery, $filterWorkAreaId, hasJsonSppdIds: false);
+        } elseif (! $isAllAccess && $employee?->department_id) {
             $transportQuery->where('department_id', $employee->department_id);
             $travelQuery->where('department_id', $employee->department_id);
         }
@@ -196,7 +215,7 @@ class ExecutiveOverviewWidget extends Widget
         $totalTravelCount = $travelQuery->count();
 
         // 5. Lembur (SPKL) & Rekap Bulanan Lembur
-        $overtimeQuery = OvertimeOrderResource::canViewAny()
+        $overtimeQuery = ($user && $user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Division Head', 'Manager', 'Supervisor']))
             ? OvertimeOrderResource::getEloquentQuery()
             : OvertimeOrder::query()->whereRaw('1 = 0');
         if ($filterWorkAreaId) {
@@ -210,6 +229,9 @@ class ExecutiveOverviewWidget extends Widget
         $overtimeRecapQuery = OvertimeRecapResource::canViewAny()
             ? OvertimeRecapResource::getEloquentQuery()
             : OvertimeRecap::query()->whereRaw('1 = 0');
+        if ($filterWorkAreaId) {
+            $overtimeRecapQuery->whereHas('items.employee', fn (Builder $eq) => $eq->where('work_area_id', $filterWorkAreaId));
+        }
         if ($scope['periodScope'] === 'month') {
             $overtimeRecapQuery->where('period_year', $scope['periodYear'])->where('period_month', $scope['periodMonth']);
         } elseif ($scope['periodScope'] === 'year') {
@@ -302,7 +324,7 @@ class ExecutiveOverviewWidget extends Widget
         ]);
         $sparkSppd = $this->buildSparkline($sppdApprovedQuery, 'created_at', null, $scope);
         $sparkCost = $this->buildSparkline($sppdCostQuery, 'created_at', 'total_cost', $scope);
-        $sparkOvertime = $this->buildSparkline($overtimeApprovedQuery, 'overtime_date', $isSupervisorOnly ? null : 'overtime_pay', $scope);
+        $sparkOvertime = $this->buildSparkline($overtimeApprovedQuery, 'overtime_date', 'overtime_pay', $scope);
         $sparkTransport = $this->buildSparkline($transportQuery, 'created_at', 'grand_total', $scope);
         $sparkTravel = $this->buildSparkline($travelQuery, 'created_at', 'grand_total', $scope);
         $sparkOvertimeRecap = $this->buildSparkline($overtimeRecapQuery, 'created_at', 'grand_total', $scope);
@@ -336,6 +358,18 @@ class ExecutiveOverviewWidget extends Widget
         $travelSub = "{$totalTravelCount} dokumen";
         $travelBadge = $cntPendingTravel > 0 ? "{$cntPendingTravel} Pending" : null;
 
+        $overtimeCard = [
+            'label' => 'Klaim Lembur (SPKL)',
+            'value' => 'Rp ' . number_format(round($totalOvertimePay, 0), 0, ',', '.'),
+            'sub' => $overtimeSub,
+            'badge' => $overtimeBadge,
+            'badgeTone' => 'amber',
+            'icon' => 'heroicon-o-clock',
+            'tone' => $cntPendingOvertime > 0 ? 'amber' : 'indigo',
+            'url' => $overtimeUrl,
+            'spark' => $sparkOvertime,
+        ];
+
         if ($isSupervisorOnly) {
             return [
                 $approvalCard,
@@ -350,23 +384,14 @@ class ExecutiveOverviewWidget extends Widget
                     'url' => $sppdUrl,
                     'spark' => $sparkSppd,
                 ],
-                [
-                    'label' => 'Kerja Lembur (SPKL)',
-                    'value' => number_format($approvedOvertimeCount, 0, ',', '.'),
-                    'sub' => 'SPKL disetujui',
-                    'badge' => $activeOvertimeCount > 0 ? "{$activeOvertimeCount} Proses" : null,
-                    'badgeTone' => 'amber',
-                    'icon' => 'heroicon-o-clock',
-                    'tone' => 'indigo',
-                    'url' => $overtimeUrl,
-                    'spark' => $sparkOvertime,
-                ],
+                $overtimeCard,
             ];
         }
 
         if ($isDivisionHeadOnly) {
             return [
                 $approvalCard,
+                $overtimeCard,
                 [
                     'label' => 'Rekap Tiket & Akomodasi',
                     'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
@@ -426,17 +451,7 @@ class ExecutiveOverviewWidget extends Widget
                 'url' => $costUrl,
                 'spark' => $sparkCost,
             ],
-            [
-                'label' => 'Kerja Lembur (SPKL)',
-                'value' => 'Rp ' . number_format(round($totalOvertimePay, 0), 0, ',', '.'),
-                'sub' => $overtimeSub,
-                'badge' => $overtimeBadge,
-                'badgeTone' => 'amber',
-                'icon' => 'heroicon-o-clock',
-                'tone' => $cntPendingOvertime > 0 ? 'amber' : 'indigo',
-                'url' => $overtimeUrl,
-                'spark' => $sparkOvertime,
-            ],
+            $overtimeCard,
             [
                 'label' => 'Rekap Tiket & Akomodasi',
                 'value' => 'Rp ' . number_format($totalTransportAmount, 0, ',', '.'),
@@ -585,5 +600,29 @@ class ExecutiveOverviewWidget extends Widget
             'area' => $area,
             'points' => $points,
         ];
+    }
+
+    protected function applyRecapWorkAreaFilter(Builder $query, string $workAreaId, bool $hasJsonSppdIds = false): void
+    {
+        $areaSppdIds = Sppd::whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId))
+            ->pluck('id')
+            ->all();
+
+        $query->where(function (Builder $q) use ($workAreaId, $areaSppdIds, $hasJsonSppdIds): void {
+            $q->whereHas('creator.employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId))
+                ->orWhereHas('items.sppd.employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId))
+                ->orWhereHas('businessTrip.sppds.employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId));
+
+            if ($hasJsonSppdIds && ! empty($areaSppdIds)) {
+                $q->orWhereHas('items', function (Builder $iq) use ($areaSppdIds): void {
+                    $iq->where(function (Builder $jq) use ($areaSppdIds): void {
+                        foreach ($areaSppdIds as $sid) {
+                            $jq->orWhereJsonContains('sppd_ids', (int) $sid)
+                                ->orWhereJsonContains('sppd_ids', (string) $sid);
+                        }
+                    });
+                });
+            }
+        });
     }
 }

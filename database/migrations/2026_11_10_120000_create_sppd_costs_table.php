@@ -12,9 +12,9 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sppd_costs', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('sppd_id')->unique()->constrained('sppds')->cascadeOnDelete();
-            $table->foreignId('creator_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('sppd_id')->unique()->constrained('sppds')->cascadeOnDelete();
+            $table->foreignUuid('creator_id')->nullable()->constrained('users')->nullOnDelete();
             
             // Kategori perhitungan & durasi
             $table->string('base_type')->default('office_base_stay'); // office_base_stay, shift_base_stay, shift_base_no_stay, custom

@@ -22,7 +22,7 @@ class SppdRateStandardResource extends Resource
     protected static ?string $slug = 'sppd-rate-standards';
     protected static ?string $modelLabel = 'Tarif Standar SPPD';
     protected static ?string $pluralModelLabel = 'Master Tarif Standar SPPD';
-    protected static ?int $navigationSort = 3;
+    protected static ?int $navigationSort = 1;
 
     public static function canViewAny(): bool
     {

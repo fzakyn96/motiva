@@ -116,41 +116,11 @@ class RecapTableSupport
                 ->size('sm')
                 ->requiresConfirmation()
                 ->modalHeading('Ajukan Persetujuan Rekap')
-                ->modalDescription('Rekap akan diajukan untuk diperiksa terlebih dahulu oleh Manajer, kemudian disetujui oleh Division Head Perkasa dan Division Head PGN.')
-                ->visible(function (Model $record): bool {
-                    $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-                    if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
-                        return false;
-                    }
-
-                    return ! $record->approvalRequests()->exists();
-                })
-                ->action(function (Model $record): void {
-                    $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
-                    $req = method_exists($record, 'ensureApprovalRequestExists')
-                        ? $record->ensureApprovalRequestExists($user?->employee)
-                        : $record->ensureRecapApprovalRequestExists($user?->employee);
-
-                    if ($user?->employee && $user->hasConfiguredSignature()) {
-                        $trip = $record instanceof BusinessTrip ? $record : $record->businessTrip;
-                        $preparedBy = $trip?->resolveRecapSignatories()['prepared_by'] ?? null;
-                        if ($preparedBy && (int) $preparedBy->id === (int) $user->employee->id) {
-                            app(SignatureService::class)->signDocument(
-                                $record,
-                                $user->employee,
-                                'requester',
-                                'Menyusun rekapitulasi biaya reimbursement',
-                                $user
-                            );
-                        }
-                    }
-
-                    Notification::make()
-                        ->title('Rekap Diajukan')
-                        ->body("Pengajuan rekap berhasil dikirim.")
-                        ->success()
-                        ->send();
-                }),
+                ->modalDescription(fn (Model $record): string => $record instanceof \App\Models\OvertimeRecap
+                    ? 'Rekap bulanan lembur akan diajukan untuk diperiksa dan disetujui oleh Manajer.'
+                    : 'Rekap akan diajukan untuk diperiksa terlebih dahulu oleh Manajer, kemudian disetujui oleh Division Head Perkasa dan Division Head PGN.')
+                ->visible(fn (Model $record): bool => static::canSubmitRecap($record))
+                ->action(fn (Model $record) => static::submitRecapRecord($record)),
 
             Tables\Actions\ViewAction::make()
                 ->label(function (Model $record): string {
@@ -193,9 +163,7 @@ class RecapTableSupport
                 ->color('warning')
                 ->button()
                 ->size('sm')
-                ->visible(fn (Model $record): bool => ($record instanceof TransportAccommodationRecap || $record instanceof OfficialTravelRecap)
-                    && (static::latestApproval($record)?->status !== 'approved' || (auth()->user()?->hasAnyRole(['Superadmin', 'Admin']) ?? false))
-                    && (auth()->user()?->hasAnyRole(['Superadmin', 'Admin', 'HR']) ?? false));
+                ->visible(fn (Model $record): bool => static::canModifyRecapRecord($record));
 
             $actions[] = Tables\Actions\DeleteAction::make()
                 ->label('Hapus')
@@ -203,12 +171,83 @@ class RecapTableSupport
                 ->color('danger')
                 ->button()
                 ->size('sm')
-                ->visible(fn (Model $record): bool => ($record instanceof TransportAccommodationRecap || $record instanceof OfficialTravelRecap)
-                    && (static::latestApproval($record)?->status !== 'approved' || (auth()->user()?->hasAnyRole(['Superadmin', 'Admin']) ?? false))
-                    && (auth()->user()?->hasAnyRole(['Superadmin', 'Admin', 'HR']) ?? false));
+                ->visible(fn (Model $record): bool => static::canModifyRecapRecord($record));
         }
 
         return $actions;
+    }
+
+    protected static function canModifyRecapRecord(Model $record): bool
+    {
+        $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
+        if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
+            return false;
+        }
+        if (! ($record instanceof TransportAccommodationRecap || $record instanceof OfficialTravelRecap)) {
+            return false;
+        }
+        if ($user->hasAnyRole(['Superadmin', 'Admin'])) {
+            return true;
+        }
+        $status = static::latestApproval($record)?->status;
+
+        return $record instanceof OfficialTravelRecap
+            ? in_array($status, [null, 'rejected'], true)
+            : $status !== 'approved';
+    }
+
+    public static function canSubmitRecap(Model $record): bool
+    {
+        $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
+        if (! $user || ! $user->hasAnyRole(['Superadmin', 'Admin', 'HR'])) {
+            return false;
+        }
+
+        if ($record instanceof \App\Models\OvertimeRecap) {
+            return ! $record->approvalRequests()->whereIn('status', ['pending', 'approved'])->exists();
+        }
+
+        return ! $record->approvalRequests()->exists();
+    }
+
+    public static function submitRecapRecord(Model $record): ApprovalRequest
+    {
+        $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
+        $req = method_exists($record, 'ensureApprovalRequestExists')
+            ? $record->ensureApprovalRequestExists($user?->employee)
+            : $record->ensureRecapApprovalRequestExists($user?->employee);
+
+        if ($user?->employee && $user->hasConfiguredSignature()) {
+            if ($record instanceof \App\Models\OvertimeRecap) {
+                app(SignatureService::class)->signDocument(
+                    $record,
+                    $user->employee,
+                    'requester',
+                    'Menyusun rekapitulasi biaya lembur',
+                    $user
+                );
+            } else {
+                $trip = $record instanceof BusinessTrip ? $record : $record->businessTrip;
+                $preparedBy = $trip?->resolveRecapSignatories()['prepared_by'] ?? null;
+                if ($preparedBy && (string) $preparedBy->id === (string) $user->employee->id) {
+                    app(SignatureService::class)->signDocument(
+                        $record,
+                        $user->employee,
+                        'requester',
+                        'Menyusun rekapitulasi biaya reimbursement',
+                        $user
+                    );
+                }
+            }
+        }
+
+        Notification::make()
+            ->title('Rekap Diajukan')
+            ->body('Pengajuan rekap berhasil dikirim ke Manajer.')
+            ->success()
+            ->send();
+
+        return $req;
     }
 
     /**
@@ -217,6 +256,19 @@ class RecapTableSupport
     public static function viewHeaderActions(Model $record, string $indexUrl, string $printRouteName): array
     {
         return [
+            Actions\Action::make('submit_recap')
+                ->label('Ajukan Rekap')
+                ->icon('heroicon-o-paper-airplane')
+                ->color('success')
+                ->requiresConfirmation()
+                ->modalHeading('Ajukan Persetujuan Rekap')
+                ->modalDescription($record instanceof \App\Models\OvertimeRecap
+                    ? 'Rekap bulanan lembur akan diajukan untuk diperiksa dan disetujui oleh Manajer.'
+                    : 'Rekap akan diajukan untuk diperiksa terlebih dahulu oleh Manajer, kemudian disetujui oleh Division Head Perkasa dan Division Head PGN.')
+                ->modalSubmitActionLabel('Ya, Ajukan')
+                ->visible(fn (): bool => static::canSubmitRecap($record))
+                ->action(fn () => static::submitRecapRecord($record)),
+
             Actions\Action::make('approve_recap')
                 ->label(function () use ($record): string {
                     $req = static::latestApproval($record);
@@ -227,7 +279,7 @@ class RecapTableSupport
                         DivisionHeadAuthorityResolver::class,
                     ], true)
                         ? 'Setujui & Tandatangani'
-                        : 'Periksa & Tandatangani';
+                        : 'Setujui & Tandatangani';
                 })
                 ->icon('heroicon-o-check-badge')
                 ->color('success')

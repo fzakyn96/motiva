@@ -19,26 +19,26 @@ return new class extends Migration
 
         if (! Schema::hasTable('signature_settings')) {
             Schema::create('signature_settings', function (Blueprint $table) {
-                $table->id();
+                $table->uuid('id')->primary();
                 $table->boolean('allow_draw')->default(true);
                 $table->boolean('allow_upload')->default(true);
                 $table->boolean('allow_qrcode')->default(false);
                 $table->string('document_display_mode', 40)->default('user_choice');
                 $table->boolean('require_signature_before_sign')->default(true);
-                $table->unsignedBigInteger('updated_by')->nullable();
+                $table->uuid('updated_by')->nullable();
                 $table->timestamps();
             });
         }
 
         if (! Schema::hasTable('document_signatures')) {
             Schema::create('document_signatures', function (Blueprint $table) {
-                $table->id();
+                $table->uuid('id')->primary();
                 $table->string('token', 64)->unique();
                 $table->string('document_type');
-                $table->unsignedBigInteger('document_id');
+                $table->uuid('document_id');
                 $table->string('document_number')->nullable();
-                $table->unsignedBigInteger('user_id')->nullable();
-                $table->unsignedBigInteger('employee_id')->nullable();
+                $table->uuid('user_id')->nullable();
+                $table->uuid('employee_id')->nullable();
                 $table->string('signer_name');
                 $table->string('signer_position')->nullable();
                 $table->string('signer_nip')->nullable();

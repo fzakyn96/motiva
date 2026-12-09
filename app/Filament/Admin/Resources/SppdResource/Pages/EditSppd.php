@@ -102,13 +102,6 @@ class EditSppd extends EditRecord
     {
         $this->selectedSiblingSppdIds = $this->data['apply_to_sibling_sppd_ids'] ?? [];
 
-        $currentStatus = $this->getRecord()?->status;
-
-        // Status otomatis menyesuaikan: bila masih draft, saat disimpan otomatis menjadi pending
-        if (empty($currentStatus) || $currentStatus === 'draft') {
-            $data['status'] = 'pending';
-        }
-
         return $data;
     }
 
@@ -125,7 +118,7 @@ class EditSppd extends EditRecord
             && \App\Models\SppdSetting::current()->isHrFiller()
             && (\Filament\Facades\Filament::auth()->user() ?? auth()->user())?->hasAnyRole(['HR', 'Admin', 'Superadmin'])
         ) {
-            $this->appliedSiblingCount = SppdResource::applyFormToSiblings($record, $this->selectedSiblingSppdIds);
+            $this->appliedSiblingCount = SppdResource::applyFormToSiblings($record, $this->selectedSiblingSppdIds, submit: false);
         }
     }
 
@@ -135,8 +128,8 @@ class EditSppd extends EditRecord
     {
         if ($this->appliedSiblingCount > 0) {
             return \Filament\Notifications\Notification::make()
-                ->title('SPPD Berhasil Disimpan & Diajukan')
-                ->body("Isian form SPPD berhasil diterapkan ke {$this->appliedSiblingCount} pegawai lain pada Memo yang sama.")
+                ->title('Formulir SPPD Berhasil Disimpan')
+                ->body("Isian form SPPD berhasil diterapkan ke {$this->appliedSiblingCount} pegawai lain pada Memo yang sama. Silakan periksa atau klik Ajukan pada daftar SPPD.")
                 ->success();
         }
 
@@ -148,13 +141,13 @@ class EditSppd extends EditRecord
         $record = $this->getRecord();
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         $isDraft = $record?->status === 'draft';
-        $isAssignedEmployee = $user && $record && (int) $record->employee?->user_id === (int) $user->id;
+        $isAssignedEmployee = $user && $record && (string) $record->employee?->user_id === (string) $user->id;
         $requiresEmployeeConfirmation = $isDraft
             && \App\Models\SppdSetting::current()->isStaffFiller()
             && $isAssignedEmployee;
 
         $saveAction = Actions\Action::make('save')
-            ->label($isDraft ? 'Simpan & Ajukan SPPD' : 'Simpan Perubahan')
+            ->label($isDraft ? 'Simpan Formulir' : 'Simpan Perubahan')
             ->icon('heroicon-o-check')
             ->color('primary');
 

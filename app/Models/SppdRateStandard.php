@@ -2,12 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class SppdRateStandard extends Model
 {
-    use HasFactory;
+    use UsesUuid, HasFactory;
 
     protected $fillable = [
         'regulation_code',

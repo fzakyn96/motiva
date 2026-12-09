@@ -52,7 +52,7 @@ class ListOfficialTravelRecaps extends ListRecords
                 ->action(function (array $data): void {
                     $user = auth()->user();
                     $hrAreaId = ($user && $user->hasRole('HR') && ! $user->hasAnyRole(['Superadmin', 'Admin']))
-                        ? ($user->employee?->work_area_id ? (int) $user->employee->work_area_id : null)
+                        ? ($user->employee?->work_area_id ? (string) $user->employee->work_area_id : null)
                         : null;
 
                     if (! empty($data['sync_all_months'])) {

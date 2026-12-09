@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class OvertimeRecapItem extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'overtime_recap_id',
         'employee_id',

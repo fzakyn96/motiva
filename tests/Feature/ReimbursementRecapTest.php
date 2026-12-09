@@ -1063,7 +1063,7 @@ class ReimbursementRecapTest extends TestCase
         $this->assertFalse(\App\Filament\Admin\Resources\MemoResource::canView($memoBjn));
         $this->assertTrue(\App\Filament\Admin\Resources\SppdResource::canView($sppdJkt));
         $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canView($sppdBjn));
-        $this->assertSame([$sppdJkt->id], \App\Filament\Admin\Resources\SppdCostResource::getEloquentQuery()->pluck('id')->all());
+        $this->assertSame([$sppdJkt->id], array_map('strtolower', \App\Filament\Admin\Resources\SppdCostResource::getEloquentQuery()->pluck('id')->all()));
 
         // 3. Biaya SPPD disetujui di masing-masing area -> Sinkronisasi per HR area masuk ke 1 Rekap Perjalanan Dinas yang sama
         $costJkt = SppdCost::create([
@@ -1103,7 +1103,7 @@ class ReimbursementRecapTest extends TestCase
         $this->assertCount(4, $approvalReq->steps);
 
         $this->actingAs($mgrJktUser);
-        $this->assertContains($approvalReq->id, OfficialTravelApprovalResource::getEloquentQuery()->pluck('id')->all());
+        $this->assertContains($approvalReq->id, OfficialTravelApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all());
         (new \App\Services\Approval\ApprovalResolver())->approve($approvalReq, $mgrJktEmp, 'Disetujui Manager JKT');
 
         // Manager JKT tidak boleh menyetujui step Manager ke-2 (milik Manager BJN)
@@ -1111,7 +1111,7 @@ class ReimbursementRecapTest extends TestCase
         $this->assertTrue((new \App\Services\Approval\ApprovalResolver())->canApprove($approvalReq->fresh(), $mgrBjnEmp));
 
         $this->actingAs($mgrBjnUser);
-        $this->assertContains($approvalReq->id, OfficialTravelApprovalResource::getEloquentQuery()->pluck('id')->all());
+        $this->assertContains($approvalReq->id, OfficialTravelApprovalResource::getEloquentQuery()->pluck('id')->map(fn ($id) => strtolower((string) $id))->all());
         (new \App\Services\Approval\ApprovalResolver())->approve($approvalReq->fresh(), $mgrBjnEmp, 'Disetujui Manager BJN');
 
         // Lanjut ke Business Division Head Perkasa lalu Division Head PGN
@@ -1136,5 +1136,68 @@ class ReimbursementRecapTest extends TestCase
 
         $pdfResponse = $this->actingAs($divUser)->get(route('recaps.travel.print', $recapAfterBjn));
         $pdfResponse->assertSuccessful();
+    }
+
+    public function test_combined_invoice_mode_auto_populates_employees_when_adding_new_item(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Test']);
+        $hrUser->assignRole('HR');
+
+        $emp1 = Employee::create(['organization_id' => $org->id, 'department_id' => $dept->id, 'position_id' => $staffPos->id, 'name' => 'Pegawai Satu', 'identity_number' => 'EMP-1']);
+        $emp2 = Employee::create(['organization_id' => $org->id, 'department_id' => $dept->id, 'position_id' => $staffPos->id, 'name' => 'Pegawai Dua', 'identity_number' => 'EMP-2']);
+
+        $trip = BusinessTrip::create(['activity_name' => 'Audit Gabungan', 'destination' => 'Batam', 'start_date' => '2026-12-01', 'end_date' => '2026-12-03']);
+        $sppd1 = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp1->id, 'sppd_number' => '0001/SPPD/OPS/12/2026', 'status' => 'approved', 'total_days' => 3]);
+        $sppd2 = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp2->id, 'sppd_number' => '0002/SPPD/OPS/12/2026', 'status' => 'approved', 'total_days' => 3]);
+
+        $this->actingAs($hrUser);
+
+        $component = Livewire::test(CreateTransportAccommodationRecap::class)
+            ->assertFormComponentActionVisible('items', 'add')
+            ->fillForm([
+                'business_trip_ids' => [$trip->id],
+                'grouping_mode' => 'combined',
+            ])
+            ->assertFormComponentActionHidden('items', 'add');
+
+        $items = array_values($component->get('data.items') ?? []);
+        $this->assertCount(1, $items);
+
+        $lastItem = end($items);
+        $this->assertEqualsCanonicalizing([$sppd1->id, $sppd2->id], array_map(fn ($id) => strtolower((string) $id), $lastItem['sppd_ids'] ?? []));
+        $this->assertStringContainsString('Pegawai Satu', (string) ($lastItem['description'] ?? ''));
+        $this->assertStringContainsString('Pegawai Dua', (string) ($lastItem['description'] ?? ''));
+
+        // Halaman detail rekap yang belum diajukan harus menampilkan tombol Ajukan Rekap dan mengirim ke Manajer saat diklik
+        $recap = TransportAccommodationRecap::create([
+            'department_id' => $dept->id,
+            'creator_id' => $hrUser->id,
+            'business_trip_ids' => [$trip->id],
+            'period_month' => 'Desember 2026',
+            'subtotal_amount' => 100000,
+            'total_service_fee' => 0,
+            'total_cost' => 100000,
+            'manfee_percent' => 5,
+            'manfee_amount' => 5000,
+            'grand_total' => 105000,
+        ]);
+
+        Livewire::test(\App\Filament\Admin\Resources\TransportAccommodationRecapResource\Pages\ViewTransportAccommodationRecap::class, ['record' => $recap->id])
+            ->assertActionVisible('submit_recap')
+            ->callAction('submit_recap')
+            ->assertHasNoActionErrors();
+
+        $this->assertDatabaseHas('approval_requests', [
+            'document_type' => TransportAccommodationRecap::class,
+            'document_id' => $recap->id,
+            'status' => 'pending',
+        ]);
     }
 }

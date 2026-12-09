@@ -27,9 +27,47 @@ class ViewOvertimeOrder extends ViewRecord
             : OvertimeOrderResource::getUrl('index');
 
         return [
+            Actions\Action::make('submit_command')
+                ->label('Ajukan')
+                ->icon('heroicon-o-paper-airplane')
+                ->color('success')
+                ->requiresConfirmation()
+                ->modalHeading('Ajukan Perintah Kerja Lembur')
+                ->modalDescription('Surat Perintah Kerja Lembur akan diajukan ke Manajer dan notifikasi email akan dikirimkan.')
+                ->modalSubmitActionLabel('Ya, Ajukan')
+                ->visible(function (): bool {
+                    /** @var OvertimeOrder $record */
+                    $record = $this->getRecord();
+
+                    return in_array($record->status, ['draft', 'rejected'], true) && OvertimeOrderResource::canEdit($record);
+                })
+                ->action(function (): void {
+                    try {
+                        app(OvertimeWorkflowService::class)->submitCommand($this->getRecord());
+                        Notification::make()
+                            ->title('Perintah Lembur Diajukan')
+                            ->body('Pengajuan perintah lembur telah dikirim ke Manajer dan notifikasi email telah dikirim.')
+                            ->success()
+                            ->send();
+                        $this->redirect(OvertimeOrderResource::getUrl('view', ['record' => $this->getRecord()]));
+                    } catch (\Throwable $e) {
+                        Notification::make()
+                            ->title('Gagal Mengajukan Perintah Lembur')
+                            ->body($e->getMessage())
+                            ->danger()
+                            ->send();
+                    }
+                }),
+
+            Actions\EditAction::make()
+                ->label('Ubah Pengajuan')
+                ->icon('heroicon-o-pencil-square')
+                ->color('warning')
+                ->visible(fn (): bool => OvertimeOrderResource::canEdit($this->getRecord())),
+
             // Tahap 1: Persetujuan Bagian A oleh Manajer
             Actions\Action::make('approve_command')
-                ->label('Setujui & Tandatangani Perintah (Bagian A)')
+                ->label('Setujui & Tandatangani')
                 ->icon('heroicon-o-check-badge')
                 ->color('success')
                 ->form([
@@ -98,7 +136,7 @@ class ViewOvertimeOrder extends ViewRecord
 
             // Tahap 2: Pengisian Pertanggungjawaban Bagian B oleh Pegawai yang ditugaskan
             Actions\Action::make('submit_report')
-                ->label('Isi & Tandatangani Pertanggungjawaban (Bagian B)')
+                ->label('Isi & Tandatangani Pertanggungjawaban')
                 ->icon('heroicon-o-pencil-square')
                 ->color('warning')
                 ->visible(function (): bool {
@@ -109,7 +147,7 @@ class ViewOvertimeOrder extends ViewRecord
                     return $user
                         && $record->command_status === 'approved'
                         && in_array($record->report_status, ['not_submitted', 'rejected'], true)
-                        && (int) $record->employee_id === (int) $user->employee?->id;
+                        && (string) $record->employee_id === (string) $user->employee?->id;
                 })
                 ->form([
                     TextInput::make('start_time')
@@ -140,7 +178,7 @@ class ViewOvertimeOrder extends ViewRecord
                         ->default(fn () => $this->getRecord()->compliance_override_reason)
                         ->rows(2),
                 ])
-                ->modalHeading('Pertanggungjawaban Pelaksanaan Kerja Lembur (Bagian B)')
+                ->modalHeading('Pertanggungjawaban Pelaksanaan Kerja Lembur')
                 ->modalSubmitActionLabel('Kirim & Tandatangani')
                 ->action(function (array $data): void {
                     $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
@@ -179,7 +217,7 @@ class ViewOvertimeOrder extends ViewRecord
 
             // Tahap 2: Pengesahan Bagian B oleh Manajer
             Actions\Action::make('approve_report')
-                ->label('Sahkan & Tandatangani Pertanggungjawaban (Bagian B)')
+                ->label('Sahkan & Tandatangani')
                 ->icon('heroicon-o-check-badge')
                 ->color('success')
                 ->form([
@@ -187,7 +225,7 @@ class ViewOvertimeOrder extends ViewRecord
                         ->label('Catatan Pengesahan (Opsional)')
                         ->rows(2),
                 ])
-                ->modalHeading('Pengesahan Pertanggungjawaban Kerja Lembur (Bagian B)')
+                ->modalHeading('Pengesahan Pertanggungjawaban Kerja Lembur')
                 ->modalSubmitActionLabel('Ya, Sahkan & Tandatangani')
                 ->visible(function (): bool {
                     /** @var OvertimeOrder $record */

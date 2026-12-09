@@ -16,7 +16,7 @@ class ManagerAuthorityResolver implements AuthorityResolver
         }
 
         // An employee cannot approve their own request
-        if ((int) $requester->id === (int) $employee->id) {
+        if ((string) $requester->id === (string) $employee->id) {
             return false;
         }
 
@@ -71,7 +71,7 @@ class ManagerAuthorityResolver implements AuthorityResolver
         }
 
         // Grand-manager (Manager of the Supervisor)
-        if ($requester->manager && (int) $requester->manager->manager_id === (int) $employee->id) {
+        if ($requester->manager && (string) $requester->manager->manager_id === (string) $employee->id) {
             return true;
         }
 
@@ -79,7 +79,7 @@ class ManagerAuthorityResolver implements AuthorityResolver
         $isSupervisor = ($employee->position && (int) $employee->position->level === 2)
             || ($employee->user && $employee->user->hasRole('Supervisor') && ! $employee->user->hasRole('Manager'));
 
-        if (! $isSupervisor && (int) $requester->manager_id === (int) $employee->id) {
+        if (! $isSupervisor && (string) $requester->manager_id === (string) $employee->id) {
             return true;
         }
 
@@ -132,7 +132,7 @@ class ManagerAuthorityResolver implements AuthorityResolver
         return false;
     }
 
-    public static function resolveManagerForEmployee(?Employee $employee, ?int $departmentId = null): ?Employee
+    public static function resolveManagerForEmployee(?Employee $employee, ?string $departmentId = null): ?Employee
     {
         if ($employee && \Illuminate\Support\Facades\Schema::hasTable('work_areas')) {
             $employee->loadMissing('workArea.coordinator');

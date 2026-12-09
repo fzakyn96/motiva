@@ -2,13 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class SppdCost extends Model
 {
-    use HasFactory;
+    use UsesUuid, HasFactory;
 
     public static array $numericFields = [
         'official_days',
@@ -76,7 +78,7 @@ class SppdCost extends Model
                     (int) $date->month,
                     (int) $date->year,
                     $cost->creator_id,
-                    $cost->sppd?->employee?->work_area_id ? (int) $cost->sppd->employee->work_area_id : null
+                    $cost->sppd?->employee?->work_area_id ? (string) $cost->sppd->employee->work_area_id : null
                 );
             }
         });
@@ -157,6 +159,7 @@ class SppdCost extends Model
         'per_diem_evidence',
         'other_evidence',
         'general_evidence',
+        'component_evidences',
     ];
 
     protected function casts(): array
@@ -212,6 +215,142 @@ class SppdCost extends Model
             'per_diem_evidence' => 'array',
             'other_evidence' => 'array',
             'general_evidence' => 'array',
+            'component_evidences' => 'array',
+        ];
+    }
+
+    /**
+     * @return array<string, array{label: string, group: string, amount_field: string, directory: string}>
+     */
+    public static function evidenceComponents(): array
+    {
+        return [
+            'transport_terminal' => [
+                'label' => 'Transportasi Terminal / Bandara / Stasiun',
+                'group' => 'Jenis Biaya Transportasi',
+                'amount_field' => 'transport_terminal_total',
+                'directory' => 'sppd-cost-evidences/transport-terminal',
+            ],
+            'transport_ticket' => [
+                'label' => 'Sarana Transportasi (Pesawat / Kereta / Kapal)',
+                'group' => 'Jenis Biaya Transportasi',
+                'amount_field' => 'transport_ticket_total',
+                'directory' => 'sppd-cost-evidences/transport-ticket',
+            ],
+            'transport_local' => [
+                'label' => 'Transport di Tempat Tujuan',
+                'group' => 'Jenis Biaya Transportasi',
+                'amount_field' => 'transport_local_total',
+                'directory' => 'sppd-cost-evidences/transport-local',
+            ],
+            'hotel' => [
+                'label' => 'Hotel / Penginapan',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas)',
+                'amount_field' => 'hotel_total',
+                'directory' => 'sppd-cost-evidences/hotel',
+            ],
+            'meal' => [
+                'label' => 'Uang Makan',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas)',
+                'amount_field' => 'meal_total',
+                'directory' => 'sppd-cost-evidences/meal',
+            ],
+            'meal_reimbursement' => [
+                'label' => 'Penggantian Makan (Kuitansi)',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas)',
+                'amount_field' => 'meal_reimbursement_total',
+                'directory' => 'sppd-cost-evidences/meal-reimbursement',
+            ],
+            'local_transit' => [
+                'label' => 'Uang Angkutan Setempat',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas)',
+                'amount_field' => 'local_transit_total',
+                'directory' => 'sppd-cost-evidences/local-transit',
+            ],
+            'pocket_money' => [
+                'label' => 'Uang Saku / Lumpsum',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas)',
+                'amount_field' => 'pocket_money_total',
+                'directory' => 'sppd-cost-evidences/pocket-money',
+            ],
+            'overseas_daily_allowance' => [
+                'label' => 'Daily Allowance LN',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas LN)',
+                'amount_field' => 'overseas_daily_allowance',
+                'directory' => 'sppd-cost-evidences/overseas-daily',
+            ],
+            'overseas_hotel_meal' => [
+                'label' => 'Penginapan & Makan LN',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas LN)',
+                'amount_field' => 'overseas_hotel_meal',
+                'directory' => 'sppd-cost-evidences/overseas-hotel-meal',
+            ],
+            'overseas_transport' => [
+                'label' => 'Transport Lokal LN',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas LN)',
+                'amount_field' => 'overseas_transport',
+                'directory' => 'sppd-cost-evidences/overseas-transport',
+            ],
+            'overseas_pocket_money' => [
+                'label' => 'Uang Saku LN',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas LN)',
+                'amount_field' => 'overseas_pocket_money',
+                'directory' => 'sppd-cost-evidences/overseas-pocket',
+            ],
+            'overseas_monthly_allowance' => [
+                'label' => 'Monthly Allowance LN',
+                'group' => 'Jenis Biaya (Biaya Harian Dinas LN)',
+                'amount_field' => 'overseas_monthly_allowance',
+                'directory' => 'sppd-cost-evidences/overseas-monthly',
+            ],
+            'other_airport_tax' => [
+                'label' => 'Airport Tax',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_airport_tax',
+                'directory' => 'sppd-cost-evidences/other-airport-tax',
+            ],
+            'other_laundry' => [
+                'label' => 'Cuci Pakaian (Laundry)',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_laundry',
+                'directory' => 'sppd-cost-evidences/other-laundry',
+            ],
+            'other_equipment' => [
+                'label' => 'Tunjangan Perlengkapan LN',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_equipment',
+                'directory' => 'sppd-cost-evidences/other-equipment',
+            ],
+            'other_book_paper' => [
+                'label' => 'Uang Buku & Karya Tulis',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_book_paper',
+                'directory' => 'sppd-cost-evidences/other-book-paper',
+            ],
+            'other_assessor' => [
+                'label' => 'Jamuan untuk Tim Assesor',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_assessor',
+                'directory' => 'sppd-cost-evidences/other-assessor',
+            ],
+            'other_car_rental' => [
+                'label' => 'Sewa Mobil',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_car_rental',
+                'directory' => 'sppd-cost-evidences/other-car-rental',
+            ],
+            'other_baggage' => [
+                'label' => 'Over Baggage',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_baggage',
+                'directory' => 'sppd-cost-evidences/other-baggage',
+            ],
+            'other_toll_fuel_parking' => [
+                'label' => 'Tol, BBM dan Parkir',
+                'group' => 'Biaya Lain-Lain',
+                'amount_field' => 'other_toll_fuel_parking',
+                'directory' => 'sppd-cost-evidences/other-toll-fuel-parking',
+            ],
         ];
     }
 

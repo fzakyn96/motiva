@@ -422,7 +422,11 @@ class ExecutiveDashboardTest extends TestCase
         $this->actingAs($this->managerUser->fresh());
         Livewire::test(\App\Filament\Admin\Widgets\WorkAreaSummaryWidget::class)
             ->assertSuccessful()
-            ->assertSee('Monitoring Perjalanan Dinas & Lembur Pegawai')
+            ->assertSee('Rekapitulasi Perjalanan Dinas')
+            ->assertSee('Rekapitulasi Lembur (SPKL)')
+            ->assertSee('Realisasi Biaya SPPD')
+            ->assertSee('Rekap Perjalanan Dinas')
+            ->assertSee('Rekap Tiket & Akomodasi')
             ->assertSee('Area Regional 1');
     }
 
@@ -547,5 +551,296 @@ class ExecutiveDashboardTest extends TestCase
             $dataYear = $reflection->invoke($chartYear->instance());
             $this->assertCount(12, $dataYear['labels']);
         }
+    }
+
+    public function test_executive_overview_recap_cards_filter_by_work_area(): void
+    {
+        $area1 = \App\Models\WorkArea::create(['department_id' => $this->dept->id, 'code' => 'JKT', 'name' => 'Jakarta']);
+        $area2 = \App\Models\WorkArea::create(['department_id' => $this->dept->id, 'code' => 'BJN', 'name' => 'Bojonegoro']);
+
+        $hrPos = Position::create(['name' => 'HR', 'code' => 'HR-AREA']);
+        $hr1User = User::factory()->create(['name' => 'HR Jakarta']);
+        $hr1User->assignRole('HR');
+        Employee::create([
+            'user_id' => $hr1User->id,
+            'organization_id' => $this->org->id,
+            'department_id' => $this->dept->id,
+            'work_area_id' => $area1->id,
+            'position_id' => $hrPos->id,
+            'name' => 'HR Jakarta',
+            'identity_number' => 'HR-JKT',
+        ]);
+
+        $hr2User = User::factory()->create(['name' => 'HR Bojonegoro']);
+        $hr2User->assignRole('HR');
+        Employee::create([
+            'user_id' => $hr2User->id,
+            'organization_id' => $this->org->id,
+            'department_id' => $this->dept->id,
+            'work_area_id' => $area2->id,
+            'position_id' => $hrPos->id,
+            'name' => 'HR Bojonegoro',
+            'identity_number' => 'HR-BJN',
+        ]);
+
+        TransportAccommodationRecap::create([
+            'department_id' => $this->dept->id,
+            'creator_id' => $hr1User->id,
+            'period_month' => 'Desember 2026',
+            'subtotal_amount' => 1000000,
+            'total_cost' => 1000000,
+            'manfee_percent' => 5,
+            'manfee_amount' => 50000,
+            'grand_total' => 1050000,
+        ]);
+        TransportAccommodationRecap::create([
+            'department_id' => $this->dept->id,
+            'creator_id' => $hr2User->id,
+            'period_month' => 'Desember 2026',
+            'subtotal_amount' => 2000000,
+            'total_cost' => 2000000,
+            'manfee_percent' => 5,
+            'manfee_amount' => 100000,
+            'grand_total' => 2100000,
+        ]);
+
+        OfficialTravelRecap::create([
+            'department_id' => $this->dept->id,
+            'creator_id' => $hr1User->id,
+            'period_month' => 'Desember',
+            'period_label' => 'Desember 2026',
+            'work_name' => 'Rekap JKT',
+            'total_work_cost' => 3000000,
+            'manfee_percent' => 5,
+            'manfee_amount' => 150000,
+            'grand_total' => 3150000,
+        ]);
+        OfficialTravelRecap::create([
+            'department_id' => $this->dept->id,
+            'creator_id' => $hr2User->id,
+            'period_month' => 'Desember',
+            'period_label' => 'Desember 2026',
+            'work_name' => 'Rekap BJN',
+            'total_work_cost' => 4000000,
+            'manfee_percent' => 5,
+            'manfee_amount' => 200000,
+            'grand_total' => 4200000,
+        ]);
+
+        // Manager di Area Jakarta hanya melihat rekap Area Jakarta (bukan gabungan dengan Bojonegoro)
+        $this->manager->update(['work_area_id' => $area1->id]);
+        $this->actingAs($this->managerUser->fresh());
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSee('Rp 1.050.000')
+            ->assertSee('Rp 3.150.000')
+            ->assertDontSee('Rp 3.150.000' === 'Rp 7.350.000' ? '' : 'Rp 7.350.000');
+
+        // Division Head memfilter ke Area Bojonegoro -> hanya melihat rekap Area Bojonegoro
+        $divUser = User::factory()->create(['name' => 'Div Head Filter']);
+        $divUser->assignRole('Division Head');
+        $this->actingAs($divUser);
+        Livewire::test(ExecutiveOverviewWidget::class, [
+            'filters' => ['work_area_id' => $area2->id],
+        ])
+            ->assertSee('Rp 2.100.000')
+            ->assertSee('Rp 4.200.000')
+            ->assertDontSee('Rp 1.050.000');
+    }
+
+    public function test_staff_overview_displays_klaim_lembur_saya_card_filtered_by_period(): void
+    {
+        \App\Models\OvertimeOrder::create([
+            'employee_id' => $this->staff->id,
+            'satuan_kerja' => 'Operasional',
+            'command_date' => '2026-11-10',
+            'overtime_date' => '2026-11-10',
+            'start_time' => '18:00',
+            'end_time' => '20:00',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 2,
+            'hourly_tariff' => 25000,
+            'multiplier' => 3.5,
+            'overtime_pay' => 87500,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+            'work_description' => 'Lembur November',
+        ]);
+
+        \App\Models\OvertimeOrder::create([
+            'employee_id' => $this->staff->id,
+            'satuan_kerja' => 'Operasional',
+            'command_date' => '2026-12-03',
+            'overtime_date' => '2026-12-03',
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 4,
+            'hourly_tariff' => 25000,
+            'multiplier' => 7.5,
+            'overtime_pay' => 187500,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+            'work_description' => 'Lembur Desember',
+        ]);
+
+        $this->actingAs($this->staffUser);
+
+        // Semua periode: 87.500 + 187.500 = Rp 275.000
+        Livewire::test(StaffOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur Saya')
+            ->assertSee('Rp 275.000')
+            ->assertSee('2 SPKL disetujui');
+
+        // Filter Bulan Desember 2026: hanya Rp 187.500
+        Livewire::test(StaffOverviewWidget::class, [
+            'filters' => ['period_scope' => 'month', 'period_month' => 12, 'period_year' => 2026],
+        ])
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur Saya')
+            ->assertSee('Rp 187.500')
+            ->assertSee('1 SPKL disetujui')
+            ->assertDontSee('Rp 275.000');
+    }
+
+    public function test_executive_overview_shows_overtime_claim_card_for_superadmin_division_head_manager_supervisor_with_work_area_scope(): void
+    {
+        foreach (['Superadmin', 'Division Head', 'Manager', 'Supervisor', 'Staff'] as $roleName) {
+            \App\Models\Role::firstOrCreate(['name' => $roleName]);
+        }
+
+        $areaA = \App\Models\WorkArea::create(['code' => 'AREA-A', 'name' => 'Area A', 'department_id' => $this->dept->id]);
+        $areaB = \App\Models\WorkArea::create(['code' => 'AREA-B', 'name' => 'Area B', 'department_id' => $this->dept->id]);
+
+        $empA = Employee::create([
+            'organization_id' => $this->org->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $this->staffPos->id,
+            'work_area_id' => $areaA->id,
+            'name' => 'Staff Area A',
+            'identity_number' => 'STF-AREA-A',
+        ]);
+        $empB = Employee::create([
+            'organization_id' => $this->org->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $this->staffPos->id,
+            'work_area_id' => $areaB->id,
+            'name' => 'Staff Area B',
+            'identity_number' => 'STF-AREA-B',
+        ]);
+
+        \App\Models\OvertimeOrder::create([
+            'employee_id' => $empA->id,
+            'satuan_kerja' => $this->dept->name,
+            'overtime_date' => '2026-11-10',
+            'command_date' => '2026-11-09',
+            'overtime_type' => 'Biasa',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 2,
+            'hourly_tariff' => 50000,
+            'multiplier' => 3.5,
+            'overtime_pay' => 175000,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+            'work_description' => 'Lembur Area A',
+        ]);
+        \App\Models\OvertimeOrder::create([
+            'employee_id' => $empB->id,
+            'satuan_kerja' => $this->dept->name,
+            'overtime_date' => '2026-11-12',
+            'command_date' => '2026-11-11',
+            'overtime_type' => 'Biasa',
+            'work_mode' => 'non_shift',
+            'day_type' => 'N',
+            'actual_hours' => 4,
+            'hourly_tariff' => 50000,
+            'multiplier' => 7.5,
+            'overtime_pay' => 375000,
+            'command_status' => 'approved',
+            'report_status' => 'approved',
+            'status' => 'approved',
+            'work_description' => 'Lembur Area B',
+        ]);
+
+        // 1. Superadmin: semua area = Rp 550.000, filter Area A = Rp 175.000
+        $superadmin = User::factory()->create(['name' => 'Superadmin Test']);
+        $superadmin->assignRole('Superadmin');
+        $this->actingAs($superadmin);
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 550.000');
+
+        Livewire::test(ExecutiveOverviewWidget::class, ['filters' => ['work_area_id' => $areaA->id]])
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 175.000')
+            ->assertDontSee('Rp 550.000');
+
+        // 2. Division Head: tampil Klaim Lembur (SPKL) & menghormati filter Area B = Rp 375.000
+        $divHead = User::factory()->create(['name' => 'DivHead Test']);
+        $divHead->assignRole('Division Head');
+        $this->actingAs($divHead);
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 550.000');
+
+        Livewire::test(ExecutiveOverviewWidget::class, ['filters' => ['work_area_id' => $areaB->id]])
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 375.000')
+            ->assertDontSee('Rp 550.000');
+
+        // 3. Manager Area A: otomatis terkunci ke Area A = Rp 175.000
+        $mgrPos = Position::create(['code' => 'MGR-OT', 'name' => 'Manager', 'level' => 1]);
+        $mgrUser = User::factory()->create(['name' => 'Manager Area A']);
+        $mgrUser->assignRole('Manager');
+        Employee::create([
+            'organization_id' => $this->org->id,
+            'user_id' => $mgrUser->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $mgrPos->id,
+            'work_area_id' => $areaA->id,
+            'name' => 'Manager Area A',
+            'identity_number' => 'MGR-AREA-A',
+        ]);
+        $this->actingAs($mgrUser);
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 175.000')
+            ->assertDontSee('Rp 550.000');
+
+        // 4. Supervisor Area B: otomatis terkunci ke Area B = Rp 375.000
+        $spvPos = Position::create(['code' => 'SPV-OT', 'name' => 'Supervisor', 'level' => 2]);
+        $spvUser = User::factory()->create(['name' => 'Supervisor Area B']);
+        $spvUser->assignRole('Supervisor');
+        Employee::create([
+            'organization_id' => $this->org->id,
+            'user_id' => $spvUser->id,
+            'department_id' => $this->dept->id,
+            'position_id' => $spvPos->id,
+            'work_area_id' => $areaB->id,
+            'name' => 'Supervisor Area B',
+            'identity_number' => 'SPV-AREA-B',
+        ]);
+        $this->actingAs($spvUser);
+
+        Livewire::test(ExecutiveOverviewWidget::class)
+            ->assertSuccessful()
+            ->assertSee('Klaim Lembur (SPKL)')
+            ->assertSee('Rp 375.000')
+            ->assertDontSee('Rp 550.000');
     }
 }

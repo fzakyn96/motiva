@@ -178,8 +178,8 @@ class SppdCostApprovalResource extends Resource
             ])
             ->actions([
                 Tables\Actions\Action::make('review')
-                    ->label('Proses')
-                    ->icon('heroicon-o-play-circle')
+                    ->label('Review')
+                    ->icon('heroicon-o-eye')
                     ->color('warning')
                     ->button()
                     ->size('sm')
@@ -360,12 +360,27 @@ class SppdCostApprovalResource extends Resource
                             ->html()
                             ->state(function (ApprovalRequest $record): string {
                                 $c = $record->document;
-                                $evidenceLinks = collect([
-                                    'Evidence Transport' => $c?->transport_evidence,
-                                    'Evidence Harian' => $c?->per_diem_evidence,
-                                    'Evidence Lainnya' => $c?->other_evidence,
-                                    'Evidence Umum' => $c?->general_evidence,
-                                ])->flatMap(function ($files, $label) {
+                                $componentEvidences = is_array($c?->component_evidences) ? $c->component_evidences : [];
+                                $groupedFiles = [];
+
+                                foreach (\App\Models\SppdCost::evidenceComponents() as $key => $meta) {
+                                    if (! empty($componentEvidences[$key])) {
+                                        $groupedFiles[$meta['label']] = $componentEvidences[$key];
+                                    }
+                                }
+
+                                foreach ([
+                                    'Evidence Transport (Legacy)' => $c?->transport_evidence,
+                                    'Evidence Harian (Legacy)' => $c?->per_diem_evidence,
+                                    'Evidence Lainnya (Legacy)' => $c?->other_evidence,
+                                    'Evidence Umum (Legacy)' => $c?->general_evidence,
+                                ] as $legacyLabel => $legacyFiles) {
+                                    if (! empty($legacyFiles)) {
+                                        $groupedFiles[$legacyLabel] = $legacyFiles;
+                                    }
+                                }
+
+                                $evidenceLinks = collect($groupedFiles)->flatMap(function ($files, $label) {
                                     if (empty($files)) {
                                         return [];
                                     }

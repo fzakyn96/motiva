@@ -75,7 +75,7 @@ class ReviewMemo extends ViewRecord
         }
 
         if ($employee && $employee->work_area_id && $memo->creator?->work_area_id) {
-            if ((int) $employee->work_area_id !== (int) $memo->creator->work_area_id) {
+            if ((string) $employee->work_area_id !== (string) $memo->creator->work_area_id) {
                 return false;
             }
         }
@@ -117,9 +117,9 @@ class ReviewMemo extends ViewRecord
                 [
                     'name' => $user->name,
                     'identity_number' => 'ADM-' . $user->id,
-                    'organization_id' => $memo->creator?->organization_id ?? 1,
-                    'department_id' => $memo->department_id,
-                    'position_id' => 1,
+                    'organization_id' => $memo->creator?->organization_id ?? \App\Models\Organization::value('id'),
+                    'department_id' => $memo->department_id ?? \App\Models\Department::value('id'),
+                    'position_id' => \App\Models\Position::value('id'),
                 ]
             );
         }
@@ -194,9 +194,9 @@ class ReviewMemo extends ViewRecord
                 [
                     'name' => $user->name,
                     'identity_number' => 'ADM-' . $user->id,
-                    'organization_id' => $memo->creator?->organization_id ?? 1,
-                    'department_id' => $memo->department_id,
-                    'position_id' => 1,
+                    'organization_id' => $memo->creator?->organization_id ?? \App\Models\Organization::value('id'),
+                    'department_id' => $memo->department_id ?? \App\Models\Department::value('id'),
+                    'position_id' => \App\Models\Position::value('id'),
                 ]
             );
         }
@@ -250,6 +250,29 @@ class ReviewMemo extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('submit')
+                ->label('Ajukan Memo')
+                ->icon('heroicon-o-paper-airplane')
+                ->color('success')
+                ->visible(fn () => $this->getRecord() && in_array($this->getRecord()->status, ['draft', 'rejected'], true) && MemoResource::canEdit($this->getRecord()))
+                ->requiresConfirmation()
+                ->modalHeading('Ajukan Memo')
+                ->modalDescription('Apakah Anda yakin ingin mengajukan Memo ini untuk disetujui?')
+                ->modalSubmitActionLabel('Ya, Ajukan')
+                ->action(function (): void {
+                    /** @var Memo $record */
+                    $record = $this->getRecord();
+                    $record->update(['status' => 'pending']);
+
+                    Notification::make()
+                        ->title('Memo Berhasil Diajukan')
+                        ->body('Memo telah dikirim ke Manajer untuk proses persetujuan.')
+                        ->success()
+                        ->send();
+
+                    $this->redirect(MemoResource::getUrl('review', ['record' => $record]));
+                }),
+
             Action::make('approve')
                 ->label('Setujui Memo')
                 ->icon('heroicon-o-check-circle')
@@ -306,26 +329,17 @@ class ReviewMemo extends ViewRecord
                     ? 'Hapus Memo yang Sudah Disetujui?'
                     : 'Hapus Dokumen Memo?')
                 ->modalDescription(fn (): string => $this->getRecord()?->status === 'approved'
-                    ? 'Memo ini telah disetujui (Approved). Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait. Wajib sertakan alasan penghapusan di bawah ini.'
-                    : 'Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait (jika ada).')
-                ->modalSubmitActionLabel(fn (): string => $this->getRecord()?->status === 'approved'
-                    ? 'Ya, Hapus'
-                    : 'Ya, Hapus')
-                ->form(fn (): array => $this->getRecord()?->status === 'approved'
-                    ? [
-                        Forms\Components\Textarea::make('deletion_reason')
-                            ->label('Alasan Penghapusan Memo')
-                            ->placeholder('Wajib diisi: Jelaskan secara rinci alasan penghapusan Memo yang sudah disetujui ini...')
-                            ->required()
-                            ->minLength(5)
-                            ->rows(3),
-                    ]
-                    : [
-                        Forms\Components\Textarea::make('deletion_reason')
-                            ->label('Alasan Penghapusan Memo (Audit Trail)')
-                            ->placeholder('Opsional: Tambahkan catatan/alasan penghapusan untuk Audit Trail...')
-                            ->rows(2),
-                    ])
+                    ? 'Memo ini telah disetujui (Approved). Menghapus Memo ini akan otomatis menghapus SPPD, Biaya SPPD, dan Reimbursement terkait.'
+                    : 'Menghapus Memo ini akan otomatis menghapus form pengajuan dan biaya SPPD terkait (jika ada)')
+                ->modalSubmitActionLabel('Ya, Hapus')
+                ->form([
+                    Forms\Components\Textarea::make('deletion_reason')
+                        ->label('Alasan Penghapusan Memo')
+                        ->placeholder('Wajib diisi: Jelaskan alasan penghapusan Memo ini (minimal 5 karakter)...')
+                        ->required()
+                        ->minLength(5)
+                        ->rows(3),
+                ])
                 ->action(function (array $data): void {
                     /** @var Memo $record */
                     $record = $this->getRecord();

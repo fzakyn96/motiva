@@ -128,19 +128,20 @@ class DomainSppdCostTest extends TestCase
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
         \Illuminate\Support\Facades\Storage::fake('public');
 
-        // Tanpa evidence untuk komponen bernilai > 0, validasi menolak penyimpanan
+        // Per-komponen evidence (foto atau PDF) dapat diunggah langsung per jenis biaya
         Livewire::test(CalculateSppdCost::class, ['record' => $sppd->id])
             ->assertActionExists('back')
+            ->assertActionHidden('print')
             ->assertSet('data.official_days', 5)
             ->assertSet('data.meal_rate', 145000)
             ->assertSet('data.pocket_money_rate', 120000)
             ->assertSet('data.local_transit_rate', 75000)
             ->assertSet('data.transport_terminal_rate', 100000)
-            ->call('save')
-            ->assertHasFormErrors(['general_evidence'])
             ->fillForm([
-                'general_evidence' => [
+                'component_evidences.transport_terminal' => [
                     \Illuminate\Http\UploadedFile::fake()->image('tiket.jpg'),
+                ],
+                'component_evidences.meal' => [
                     \Illuminate\Http\UploadedFile::fake()->create('rekap-biaya.pdf', 100, 'application/pdf'),
                 ],
             ])
@@ -158,7 +159,12 @@ class DomainSppdCostTest extends TestCase
         $sppd->refresh();
         $this->assertNotNull($sppd->cost);
         $this->assertGreaterThan(0, $sppd->cost->total_cost);
-        $this->assertNotEmpty($sppd->cost->general_evidence);
+        $this->assertNotEmpty($sppd->cost->component_evidences['transport_terminal'] ?? []);
+        $this->assertNotEmpty($sppd->cost->component_evidences['meal'] ?? []);
+
+        // Setelah disimpan, tombol Cetak muncul di header halaman Hitung Biaya SPPD
+        Livewire::test(CalculateSppdCost::class, ['record' => $sppd->id])
+            ->assertActionVisible('print');
 
         // Setelah disimpan, data di tabel otomatis memiliki status "Sudah Dihitung" dan tombol "Cetak"
         Livewire::test(ListSppdCosts::class)
@@ -339,7 +345,7 @@ class DomainSppdCostTest extends TestCase
             ->fillForm([
                 'meal_qty' => 3,
                 'meal_rate' => 150000,
-                'general_evidence' => [\Illuminate\Http\UploadedFile::fake()->create('bukti1.pdf', 50, 'application/pdf')],
+                'component_evidences.meal' => [\Illuminate\Http\UploadedFile::fake()->create('bukti1.pdf', 50, 'application/pdf')],
             ])
             ->call('save')
             ->assertHasNoFormErrors();
@@ -348,15 +354,35 @@ class DomainSppdCostTest extends TestCase
             ->fillForm([
                 'meal_qty' => 3,
                 'meal_rate' => 100000,
-                'general_evidence' => [\Illuminate\Http\UploadedFile::fake()->create('bukti2.pdf', 50, 'application/pdf')],
+                'component_evidences.meal' => [\Illuminate\Http\UploadedFile::fake()->create('bukti2.pdf', 50, 'application/pdf')],
             ])
             ->call('save')
             ->assertHasNoFormErrors();
 
         $cost1 = $sppd1->cost()->firstOrFail();
         $cost2 = $sppd2->cost()->firstOrFail();
-        $this->assertSame('pending', $cost1->status);
-        $this->assertSame('pending', $cost2->status);
+        $this->assertSame('draft', $cost1->status);
+        $this->assertSame('draft', $cost2->status);
+        $this->assertTrue(\App\Filament\Admin\Resources\SppdCostResource::canEdit($sppd1));
+
+        // Saat masih draft: tombol Ajukan dan Ubah Biaya tampil; lalu HR mengajukan keduanya via bulk_submit
+        Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\ListSppdCosts::class)
+            ->assertTableActionVisible('submit', $sppd1)
+            ->assertTableActionVisible('edit_cost', $sppd1)
+            ->assertTableBulkActionVisible('bulk_submit')
+            ->callTableBulkAction('bulk_submit', [$sppd1, $sppd2])
+            ->assertNotified('Pengajuan Massal Biaya SPPD Berhasil');
+
+        $this->assertSame('pending', $cost1->fresh()->status);
+        $this->assertSame('pending', $cost2->fresh()->status);
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdCostResource::canEdit($sppd1->fresh()));
+
+        // Setelah diajukan, Ubah Biaya & Ajukan disembunyikan dan akses /calculate ditolak (403)
+        Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\ListSppdCosts::class)
+            ->assertTableActionHidden('submit', $sppd1->fresh())
+            ->assertTableActionHidden('edit_cost', $sppd1->fresh());
+        Livewire::test(CalculateSppdCost::class, ['record' => $sppd1->id])
+            ->assertForbidden();
 
         $req1 = \App\Models\ApprovalRequest::where('document_type', SppdCost::class)->where('document_id', $cost1->id)->firstOrFail();
         $req2 = \App\Models\ApprovalRequest::where('document_type', SppdCost::class)->where('document_id', $cost2->id)->firstOrFail();
@@ -451,7 +477,7 @@ class DomainSppdCostTest extends TestCase
         $this->assertEquals(360000, (float) $oldRecap->total_work_cost);
     }
 
-    public function test_sppd_cost_supports_per_category_multiple_evidence_upload(): void
+    public function test_sppd_cost_supports_per_component_multiple_evidence_upload(): void
     {
         \Illuminate\Support\Facades\Storage::fake('public');
 
@@ -502,21 +528,22 @@ class DomainSppdCostTest extends TestCase
 
         Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\CalculateSppdCost::class, ['record' => $sppd->id])
             ->assertSuccessful()
+            ->assertDontSee('Metode Upload Evidence Biaya SPPD')
+            ->assertDontSee('Upload Masal / Gabungan')
             ->fillForm([
-                'evidence_upload_mode' => 'per_category',
                 'transport_ticket_qty' => 1,
                 'transport_ticket_rate' => 500000,
                 'meal_qty' => 2,
                 'meal_rate' => 150000,
                 'other_toll_fuel_parking' => 100000,
-                'transport_evidence' => [
+                'component_evidences.transport_ticket' => [
                     \Illuminate\Http\UploadedFile::fake()->create('tiket1.pdf', 50, 'application/pdf'),
                     \Illuminate\Http\UploadedFile::fake()->image('tiket2.jpg'),
                 ],
-                'per_diem_evidence' => [
-                    \Illuminate\Http\UploadedFile::fake()->image('hotel.jpg'),
+                'component_evidences.meal' => [
+                    \Illuminate\Http\UploadedFile::fake()->image('makan.jpg'),
                 ],
-                'other_evidence' => [
+                'component_evidences.other_toll_fuel_parking' => [
                     \Illuminate\Http\UploadedFile::fake()->image('tol.jpg'),
                 ],
             ])
@@ -525,8 +552,254 @@ class DomainSppdCostTest extends TestCase
 
         $cost = $sppd->fresh()->cost;
         $this->assertNotNull($cost);
-        $this->assertCount(2, $cost->transport_evidence);
-        $this->assertCount(1, $cost->per_diem_evidence);
-        $this->assertCount(1, $cost->other_evidence);
+        $this->assertCount(2, $cost->component_evidences['transport_ticket'] ?? []);
+        $this->assertCount(1, $cost->component_evidences['meal'] ?? []);
+        $this->assertCount(1, $cost->component_evidences['other_toll_fuel_parking'] ?? []);
+    }
+
+    public function test_sppd_cost_bulk_submit_blocks_uncalculated_and_already_submitted_items(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+        $hrPos = Position::create(['name' => 'HR', 'code' => 'HR', 'level' => 3]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Admin']);
+        $hrUser->assignRole('HR');
+        Employee::create([
+            'user_id' => $hrUser->id,
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $hrPos->id,
+            'name' => 'HR Admin',
+            'identity_number' => 'HR-01',
+        ]);
+
+        $emp1 = Employee::create(['organization_id' => $org->id, 'department_id' => $dept->id, 'position_id' => $staffPos->id, 'name' => 'Pegawai Satu', 'identity_number' => 'EMP-1']);
+        $emp2 = Employee::create(['organization_id' => $org->id, 'department_id' => $dept->id, 'position_id' => $staffPos->id, 'name' => 'Pegawai Dua', 'identity_number' => 'EMP-2']);
+
+        $trip = BusinessTrip::create(['activity_name' => 'Dinas Jakarta', 'destination' => 'Jakarta', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+        $sppd1 = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp1->id, 'status' => 'approved', 'total_days' => 2]);
+        $sppd2 = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp2->id, 'status' => 'approved', 'total_days' => 2]);
+
+        SppdCost::create([
+            'sppd_id' => $sppd1->id,
+            'creator_id' => $hrUser->id,
+            'official_days' => 2,
+            'grand_total' => 500000,
+            'total_cost' => 500000,
+            'status' => 'draft',
+        ]);
+
+        $this->actingAs($hrUser);
+
+        // Jika memilih SPPD2 yang belum dihitung biayanya, pengajuan massal dibatalkan & SPPD1 tetap draft
+        Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\ListSppdCosts::class)
+            ->callTableBulkAction('bulk_submit', [$sppd1, $sppd2])
+            ->assertNotified('Pengajuan Massal Dibatalkan');
+
+        $this->assertSame('draft', $sppd1->cost->fresh()->status);
+
+        // Jika hanya memilih SPPD1 yang sudah dihitung (draft), pengajuan per baris berhasil
+        Livewire::test(\App\Filament\Admin\Resources\SppdCostResource\Pages\ListSppdCosts::class)
+            ->callTableAction('submit', $sppd1)
+            ->assertNotified('Biaya SPPD Berhasil Diajukan');
+
+        $this->assertSame('pending', $sppd1->cost->fresh()->status);
+    }
+
+    public function test_sppd_cost_print_renders_pdf_evidence_pages_as_images(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $hrUser = User::factory()->create(['name' => 'HR Print']);
+        $hrUser->assignRole('HR');
+
+        $emp = Employee::create(['organization_id' => $org->id, 'department_id' => $dept->id, 'position_id' => $staffPos->id, 'name' => 'Pegawai Print', 'identity_number' => 'EMP-PRT']);
+        $trip = BusinessTrip::create(['activity_name' => 'Dinas Print', 'destination' => 'Bandung', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+        $sppd = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp->id, 'sppd_number' => '0001/SPPD/OPS/JKT/12/2026', 'status' => 'approved', 'total_days' => 2]);
+
+        $pdfBytes = \Barryvdh\DomPDF\Facade\Pdf::loadHTML('<h1>Bukti Tiket PDF</h1><p>Kode Booking ABC123</p>')->output();
+        $pdfPath = 'sppd-costs/evidence/sample-evidence.pdf';
+        \Illuminate\Support\Facades\Storage::disk('public')->put($pdfPath, $pdfBytes);
+
+        $cost = SppdCost::create([
+            'sppd_id' => $sppd->id,
+            'creator_id' => $hrUser->id,
+            'official_days' => 2,
+            'grand_total' => 500000,
+            'total_cost' => 500000,
+            'status' => 'approved',
+            'component_evidences' => [
+                'transport_ticket' => [$pdfPath],
+            ],
+        ]);
+
+        $this->actingAs($hrUser);
+        $response = $this->get(route('sppd-costs.print', $cost))
+            ->assertSuccessful()
+            ->assertHeader('Content-Type', 'application/pdf');
+
+        $renderedHtml = view('sppd-costs.print', [
+            'cost' => $cost,
+            'sppd' => $sppd,
+            'signer' => null,
+            'signerName' => 'HR Print',
+            'signerPosition' => 'HR',
+            'signerSignatureRender' => null,
+            'employeeSignatureRender' => null,
+            'evidenceSummary' => [],
+            'evidenceItems' => [[
+                'type' => 'image',
+                'group' => 'Jenis Biaya Transportasi — Sarana Transportasi (Pesawat / Kereta / Kapal)',
+                'filename' => 'sample-evidence.pdf',
+                'data_uri' => 'data:image/png;base64,',
+            ]],
+        ])->render();
+
+        $this->assertStringNotContainsString('Ringkasan Lampiran Evidence per Jenis Komponen Biaya', $renderedHtml);
+        $this->assertStringNotContainsString('File:', $renderedHtml);
+        $this->assertStringContainsString('Jenis Biaya Transportasi — Sarana Transportasi (Pesawat / Kereta / Kapal)', $renderedHtml);
+
+        // Output PDF harus berisi lebih dari 1 halaman (halaman utama + halaman lampiran PDF)
+        $content = $response->getContent();
+        $this->assertGreaterThan(1, preg_match_all('/\/Type\s*\/Page\b/', $content));
+    }
+
+    public function test_assigned_employee_across_roles_can_view_and_approve_their_sppd_cost(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $supPos = Position::create(['name' => 'Supervisor', 'code' => 'SUP', 'level' => 2]);
+
+        $supUser = User::factory()->create(['name' => 'Supervisor Dinas', 'signature_type' => 'draw', 'signature_data' => 'data:image/png;base64,iVBORw0KGgo=']);
+        $supUser->assignRole('Supervisor');
+
+        $supEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $supPos->id,
+            'user_id' => $supUser->id,
+            'name' => 'Supervisor Dinas',
+            'identity_number' => 'EMP-SUP',
+        ]);
+
+        $hrUser = User::factory()->create(['name' => 'HR']);
+        $hrUser->assignRole('HR');
+
+        $trip = BusinessTrip::create(['activity_name' => 'Dinas Supervisor', 'destination' => 'Surabaya', 'start_date' => '2026-12-01', 'end_date' => '2026-12-02']);
+        $sppd = Sppd::create([
+            'business_trip_id' => $trip->id,
+            'employee_id' => $supEmp->id,
+            'sppd_number' => '0002/SPPD/OPS/JKT/12/2026',
+            'status' => 'approved',
+            'total_days' => 2,
+        ]);
+
+        $cost = SppdCost::create([
+            'sppd_id' => $sppd->id,
+            'creator_id' => $hrUser->id,
+            'official_days' => 2,
+            'grand_total' => 750000,
+            'total_cost' => 750000,
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($supUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\SppdCostResource::canViewAny());
+        $this->assertTrue(\App\Filament\Admin\Resources\SppdCostResource::canView($sppd));
+
+        Livewire::test(ListSppdCosts::class)
+            ->assertSuccessful()
+            ->assertCanSeeTableRecords([$sppd])
+            ->assertTableActionVisible('employee_sign_cost', $sppd)
+            ->callTableAction('employee_sign_cost', $sppd)
+            ->assertNotified('Biaya SPPD Ditandatangani');
+
+        $this->assertDatabaseHas('document_signatures', [
+            'document_type' => SppdCost::class,
+            'document_id' => $cost->id,
+            'role_type' => 'requester',
+        ]);
+
+        // Setelah ditandatangani, tombol Setujui & Tandatangani tidak tampil lagi
+        Livewire::test(ListSppdCosts::class)
+            ->assertTableActionHidden('employee_sign_cost', $sppd);
+    }
+
+    public function test_hr_can_only_edit_official_travel_recap_when_unsubmitted_or_rejected(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $hrUser = User::factory()->create(['name' => 'HR Recap']);
+        $hrUser->assignRole('HR');
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'HR', 'code' => 'HR']);
+        $pos = Position::create(['name' => 'HR Officer', 'code' => 'HRO', 'level' => 3]);
+        $hrEmp = Employee::create([
+            'organization_id' => $org->id,
+            'department_id' => $dept->id,
+            'position_id' => $pos->id,
+            'user_id' => $hrUser->id,
+            'name' => 'HR Recap',
+            'identity_number' => 'EMP-HR-REC',
+        ]);
+
+        $recap = \App\Models\OfficialTravelRecap::create([
+            'creator_id' => $hrUser->id,
+            'period_label' => 'Desember 2026',
+            'work_name' => 'Rekap Dinas Desember',
+            'total_work_cost' => 1000000,
+            'manfee_percent' => 10,
+            'manfee_amount' => 100000,
+            'grand_total' => 1100000,
+        ]);
+
+        $this->actingAs($hrUser);
+
+        // Belum diajukan: HR boleh ubah & tombol Ubah tampil
+        $this->assertTrue(\App\Filament\Admin\Resources\OfficialTravelRecapResource::canEdit($recap));
+        Livewire::test(\App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages\ListOfficialTravelRecaps::class)
+            ->assertTableActionVisible('edit', $recap);
+
+        // Sudah diajukan (pending): HR tidak boleh ubah & tombol Ubah hilang
+        $policy = \App\Models\ApprovalPolicy::firstOrCreate(
+            ['model_type' => \App\Models\OfficialTravelRecap::class],
+            ['name' => 'Persetujuan Rekap Dinas']
+        );
+        $approval = \App\Models\ApprovalRequest::create([
+            'document_type' => \App\Models\OfficialTravelRecap::class,
+            'document_id' => $recap->id,
+            'approval_policy_id' => $policy->id,
+            'requester_employee_id' => $hrEmp->id,
+            'status' => 'pending',
+        ]);
+
+        $this->assertFalse(\App\Filament\Admin\Resources\OfficialTravelRecapResource::canEdit($recap));
+        Livewire::test(\App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages\ListOfficialTravelRecaps::class)
+            ->assertTableActionHidden('edit', $recap);
+
+        // Disetujui: tetap tidak boleh ubah
+        $approval->update(['status' => 'approved']);
+        $this->assertFalse(\App\Filament\Admin\Resources\OfficialTravelRecapResource::canEdit($recap));
+
+        // Ditolak: boleh ubah lagi & tombol Ubah tampil kembali
+        $approval->update(['status' => 'rejected']);
+        $this->assertTrue(\App\Filament\Admin\Resources\OfficialTravelRecapResource::canEdit($recap));
+        Livewire::test(\App\Filament\Admin\Resources\OfficialTravelRecapResource\Pages\ListOfficialTravelRecaps::class)
+            ->assertTableActionVisible('edit', $recap);
     }
 }

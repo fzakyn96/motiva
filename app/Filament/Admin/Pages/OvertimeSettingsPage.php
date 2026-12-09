@@ -72,7 +72,7 @@ class OvertimeSettingsPage extends Page implements HasForms
     {
         return $form
             ->schema([
-                Section::make('Wewenang Pembuatan Perintah Kerja Lembur (Bagian A)')
+                Section::make('Wewenang Pembuatan Perintah Kerja Lembur')
                     ->icon('heroicon-o-user-group')
                     ->iconColor('primary')
                     ->description('Tentukan peran yang berwenang membuat dan mengajukan Surat Perintah Kerja Lembur (SPKL).')

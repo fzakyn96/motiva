@@ -13,7 +13,7 @@ use App\Models\Sppd;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
-use Spatie\Permission\Models\Role;
+use App\Models\Role;
 use Tests\TestCase;
 
 class DomainSppdTest extends TestCase
@@ -124,14 +124,24 @@ class DomainSppdTest extends TestCase
 
         $sppd->refresh();
 
-        // Status should automatically transition from draft to pending
-        $this->assertEquals('pending', $sppd->status);
+        // Form saved as draft first, then submitted via "Ajukan" action
+        $this->assertEquals('draft', $sppd->status);
+        $this->assertTrue($sppd->hasFilledForm());
         $this->assertEquals('Golongan II', $sppd->travel_grade);
         $this->assertEquals('2026-04-06', $sppd->departure_date->format('Y-m-d'));
         $this->assertEquals('2026-04-10', $sppd->return_date->format('Y-m-d'));
         $this->assertEquals(5, $sppd->total_days);
         $this->assertEquals('KA', $sppd->transportation_mode);
         $this->assertContains('Penugasan = Penginapan', $sppd->destination_transportation);
+
+        Livewire::actingAs($staffUser)
+            ->test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
+            ->assertTableActionVisible('submit', $sppd)
+            ->callTableAction('submit', $sppd)
+            ->assertHasNoTableActionErrors();
+
+        $sppd->refresh();
+        $this->assertEquals('pending', $sppd->status);
 
         // Once submitted (status is pending), Staff can no longer edit SPPD, only view and print via ReviewSppd
         $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canEdit($sppd));
@@ -549,7 +559,7 @@ class DomainSppdTest extends TestCase
     public function test_sppd_approvals_page_renders_stats_widget_and_tabs(): void
     {
         $role = Role::firstOrCreate(['name' => 'Manager', 'guard_name' => 'web']);
-        $permission = \Spatie\Permission\Models\Permission::firstOrCreate(['name' => 'view_any_sppd::approval', 'guard_name' => 'web']);
+        $permission = \App\Models\Permission::firstOrCreate(['name' => 'view_any_sppd::approval', 'guard_name' => 'web']);
         $role->givePermissionTo($permission);
 
         $user = User::factory()->create();
@@ -642,10 +652,13 @@ class DomainSppdTest extends TestCase
         $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canDelete($sppd));
         $this->get(route('sppds.print', $sppd))->assertSuccessful();
 
-        // 3. HR tidak boleh menghapus SPPD, hanya boleh mengedit, melihat, dan mencetak SPPD
+        // 3. HR tidak boleh membuat SPPD manual, menghapus SPPD, maupun mengedit SPPD yang sudah disetujui; hanya boleh melihat dan mencetak SPPD
         $this->actingAs($hrUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canCreate());
+        Livewire::test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
+            ->assertActionHidden('create');
         $this->assertTrue(\App\Filament\Admin\Resources\SppdResource::canView($sppd));
-        $this->assertTrue(\App\Filament\Admin\Resources\SppdResource::canEdit($sppd));
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canEdit($sppd));
         $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canDelete($sppd));
         $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canDeleteAny());
         $this->get(route('sppds.print', $sppd))->assertSuccessful();
@@ -1007,10 +1020,38 @@ class DomainSppdTest extends TestCase
             ->call('save')
             ->assertHasNoFormErrors();
 
+        $sppd1->refresh();
+        $sppd2->refresh();
+
+        $this->assertSame('draft', $sppd1->status);
+        $this->assertSame('draft', $sppd2->status);
+        $this->assertTrue($sppd1->hasFilledForm());
+        $this->assertTrue($sppd2->hasFilledForm());
+        $this->assertSame('Pesawat Udara', $sppd2->transportation_mode);
+        $this->assertSame('Lampung', $sppd2->destination_location);
+
+        // Saat HR melihat detail SPPD draft yang sudah diisi, status harus jelas Draf (bukan Menunggu Persetujuan) dan tombol Ajukan SPPD tersedia
+        Livewire::actingAs($hrUser)
+            ->test(\App\Filament\Admin\Resources\SppdResource\Pages\ReviewSppd::class, ['record' => $sppd1->getKey()])
+            ->assertSuccessful()
+            ->assertSee('Belum Diajukan untuk Persetujuan')
+            ->assertDontSee('Menunggu Persetujuan Manajer')
+            ->assertActionVisible('submit');
+
+        // HR submits SPPD 1 & SPPD 2 via Ajukan button
+        Livewire::actingAs($hrUser)
+            ->test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
+            ->assertTableActionVisible('review', $sppd1)
+            ->assertTableActionVisible('submit', $sppd1)
+            ->assertTableActionHidden('review', $sppd3)
+            ->assertTableActionHidden('submit', $sppd3)
+            ->assertSee('Pegawai Satu (Staff)')
+            ->callTableAction('submit', $sppd1)
+            ->callTableAction('submit', $sppd2)
+            ->assertHasNoTableActionErrors();
+
         $this->assertSame('pending', $sppd1->fresh()->status);
         $this->assertSame('pending', $sppd2->fresh()->status);
-        $this->assertSame('Pesawat Udara', $sppd2->fresh()->transportation_mode);
-        $this->assertSame('Lampung', $sppd2->fresh()->destination_location);
         $this->assertDatabaseHas('approval_requests', [
             'document_type' => Sppd::class,
             'document_id' => $sppd2->id,
@@ -1021,7 +1062,7 @@ class DomainSppdTest extends TestCase
         $this->assertNull($sppd3->fresh()->transportation_mode);
     }
 
-    public function test_hr_can_bulk_fill_selected_draft_sppds_and_leave_others_for_individual_edit(): void
+    public function test_hr_can_bulk_submit_filled_draft_sppds_and_blocks_unfilled_selection(): void
     {
         $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
         \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
@@ -1045,37 +1086,49 @@ class DomainSppdTest extends TestCase
             'end_date' => '2026-11-27',
         ]);
 
-        $sppdA = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp1->id, 'status' => 'draft']);
-        $sppdB = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp2->id, 'status' => 'draft']);
+        $filledPayload = [
+            'business_trip_id' => $trip->id,
+            'status' => 'draft',
+            'origin_location' => 'Jakarta',
+            'destination_location' => 'Surabaya',
+            'assignment_purpose' => 'Audit Infrastruktur',
+            'departure_date' => '2026-11-25',
+            'departure_time' => '07:30',
+            'return_date' => '2026-11-27',
+            'return_time' => '18:00',
+            'total_days' => 3,
+            'travel_category' => 'Dalam Negeri',
+            'general_travel_type' => 'Sementara',
+            'special_travel_type' => 'Lainnya',
+            'transport_departure' => 'Ditanggung Perusahaan',
+            'transport_arrival' => 'Ditanggung Perusahaan',
+            'transportation_mode' => 'Kereta Api',
+            'destination_transportation' => ['Sewa Kendaraan'],
+        ];
+
+        $sppdA = Sppd::create(array_merge($filledPayload, ['employee_id' => $emp1->id]));
+        $sppdB = Sppd::create(array_merge($filledPayload, ['employee_id' => $emp2->id]));
         $sppdC = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $emp3->id, 'status' => 'draft']);
 
         $this->actingAs($hrUser);
 
+        // 1. Jika HR memilih termasuk SPPD C yang belum diisi formnya, seluruh pengajuan dibatalkan
         Livewire::test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
-            ->assertTableBulkActionVisible('bulk_fill_sppd')
-            ->callTableBulkAction('bulk_fill_sppd', [$sppdA, $sppdB], data: [
-                'origin_location' => 'Jakarta',
-                'destination_location' => 'Surabaya',
-                'assignment_purpose' => 'Audit Infrastruktur',
-                'departure_date' => '2026-11-25',
-                'departure_time' => '07:30',
-                'return_date' => '2026-11-27',
-                'return_time' => '18:00',
-                'total_days' => 3,
-                'travel_category' => 'Dalam Negeri',
-                'general_travel_type' => 'Sementara',
-                'special_travel_type' => 'Lainnya',
-                'transport_departure' => 'Ditanggung Perusahaan',
-                'transport_arrival' => 'Ditanggung Perusahaan',
-                'transportation_mode' => 'Kereta Api',
-                'destination_transportation' => ['Sewa Kendaraan'],
-            ])
-            ->assertHasNoTableBulkActionErrors();
+            ->assertTableBulkActionVisible('bulk_submit')
+            ->assertTableBulkActionDoesNotExist('bulk_fill_sppd')
+            ->callTableBulkAction('bulk_submit', [$sppdA, $sppdC])
+            ->assertNotified('Pengajuan Massal Dibatalkan');
+
+        $this->assertSame('draft', $sppdA->fresh()->status);
+        $this->assertSame('draft', $sppdC->fresh()->status);
+
+        // 2. Jika hanya memilih SPPD yang sudah diisi formnya (A & B), keduanya berhasil diajukan
+        Livewire::test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
+            ->callTableBulkAction('bulk_submit', [$sppdA, $sppdB])
+            ->assertNotified('Pengajuan Massal SPPD Berhasil');
 
         $this->assertSame('pending', $sppdA->fresh()->status);
         $this->assertSame('pending', $sppdB->fresh()->status);
-        $this->assertSame('Kereta Api', $sppdA->fresh()->transportation_mode);
-        $this->assertSame('Kereta Api', $sppdB->fresh()->transportation_mode);
         $this->assertSame('draft', $sppdC->fresh()->status);
     }
 
@@ -1186,6 +1239,14 @@ class DomainSppdTest extends TestCase
             ->call('save')
             ->assertHasNoFormErrors();
 
+        $sppd1->refresh();
+        $sppd2->refresh();
+
+        Livewire::test(\App\Filament\Admin\Resources\SppdResource\Pages\ListSppds::class)
+            ->callTableAction('submit', $sppd1)
+            ->callTableAction('submit', $sppd2)
+            ->assertHasNoTableActionErrors();
+
         $this->assertDatabaseMissing('document_signatures', [
             'document_type' => Sppd::class,
             'document_id' => $sppd1->id,
@@ -1195,11 +1256,27 @@ class DomainSppdTest extends TestCase
         $req1 = \App\Models\ApprovalRequest::where('document_type', Sppd::class)->where('document_id', $sppd1->id)->firstOrFail();
         $req2 = \App\Models\ApprovalRequest::where('document_type', Sppd::class)->where('document_id', $sppd2->id)->firstOrFail();
 
-        // 2. Supervisor bulk-approves Step 1, then verify Supervisor sees 0 pending & 2 approved while Manager still sees 2 pending
+        // Sebelum Supervisor menyetujui Step 1, HR masih bisa mengubah SPPD
+        $this->actingAs($hrUser);
+        $this->assertTrue(\App\Filament\Admin\Resources\SppdResource::canEdit($sppd1->fresh()));
+
+        // 2. Sebelum Supervisor menyetujui Step 1, tombol Cetak tersembunyi dan route print mengembalikan 403
         $this->actingAs($spvUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canPrint($sppd1, $spvUser));
+        $this->get(route('sppds.print', $sppd1))->assertForbidden();
         Livewire::test(\App\Filament\Admin\Resources\SppdApprovalResource\Pages\ListSppdApprovals::class)
+            ->assertTableActionHidden('print', $req1)
             ->callTableBulkAction('bulk_approve', [$req1, $req2], data: ['notes' => 'Disetujui Supervisor'])
             ->assertHasNoTableBulkActionErrors();
+
+        // Setelah Supervisor menyetujui Step 1, Supervisor dapat mencetak dokumen dan HR tidak bisa mengubah SPPD lagi
+        $this->assertTrue(\App\Filament\Admin\Resources\SppdResource::canPrint($sppd1->fresh(), $spvUser));
+        $this->actingAs($hrUser);
+        $this->assertFalse(\App\Filament\Admin\Resources\SppdResource::canEdit($sppd1->fresh()));
+        $this->actingAs($spvUser);
+        $this->get(route('sppds.print', $sppd1))->assertSuccessful();
+        Livewire::test(\App\Filament\Admin\Resources\SppdResource\Pages\ReviewSppd::class, ['record' => $sppd1->getKey()])
+            ->assertActionVisible('print');
 
         $this->assertFalse(\App\Filament\Admin\Resources\SppdApprovalResource::canUserActOnApproval($req1->fresh(), $spvUser));
         Livewire::test(\App\Filament\Admin\Resources\SppdApprovalResource\Pages\ListSppdApprovals::class)
@@ -1238,5 +1315,121 @@ class DomainSppdTest extends TestCase
         $this->get(route('sppds.print', $sppd1))
             ->assertSuccessful()
             ->assertHeader('Content-Type', 'application/pdf');
+    }
+
+    public function test_supervisor_dashboard_and_badge_count_only_their_own_subordinates(): void
+    {
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $org = Organization::create(['name' => 'PT Motiva', 'code' => 'MTV']);
+        $dept = Department::create(['organization_id' => $org->id, 'name' => 'Operasional', 'code' => 'OPS']);
+        $area = \App\Models\WorkArea::create(['department_id' => $dept->id, 'name' => 'Jakarta', 'code' => 'JKT']);
+        $spvPos = Position::create(['name' => 'Supervisor', 'code' => 'SPV', 'level' => 2]);
+        $staffPos = Position::create(['name' => 'Staff', 'code' => 'STF', 'level' => 4]);
+
+        $spvAUser = User::factory()->create(['name' => 'Supervisor A']);
+        $spvAUser->assignRole('Supervisor');
+        $spvA = Employee::create([
+            'user_id' => $spvAUser->id,
+            'organization_id' => $org->id,
+            'work_area_id' => $area->id,
+            'department_id' => $dept->id,
+            'position_id' => $spvPos->id,
+            'name' => 'Supervisor A',
+            'identity_number' => 'SPV-A',
+        ]);
+
+        $spvBUser = User::factory()->create(['name' => 'Supervisor B']);
+        $spvBUser->assignRole('Supervisor');
+        $spvB = Employee::create([
+            'user_id' => $spvBUser->id,
+            'organization_id' => $org->id,
+            'work_area_id' => $area->id,
+            'department_id' => $dept->id,
+            'position_id' => $spvPos->id,
+            'name' => 'Supervisor B',
+            'identity_number' => 'SPV-B',
+        ]);
+
+        $empA1 = Employee::create([
+            'organization_id' => $org->id,
+            'work_area_id' => $area->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvA->id,
+            'name' => 'Bawahan A1',
+            'identity_number' => 'EMP-A1',
+        ]);
+        $empB1 = Employee::create([
+            'organization_id' => $org->id,
+            'work_area_id' => $area->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvB->id,
+            'name' => 'Bawahan B1',
+            'identity_number' => 'EMP-B1',
+        ]);
+        $empB2 = Employee::create([
+            'organization_id' => $org->id,
+            'work_area_id' => $area->id,
+            'department_id' => $dept->id,
+            'position_id' => $staffPos->id,
+            'manager_id' => $spvB->id,
+            'name' => 'Bawahan B2',
+            'identity_number' => 'EMP-B2',
+        ]);
+
+        $trip = BusinessTrip::create([
+            'activity_name' => 'Inspeksi Gabungan',
+            'destination' => 'Lampung',
+            'start_date' => '2026-12-05',
+            'end_date' => '2026-12-06',
+        ]);
+
+        $sppdA1 = Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $empA1->id, 'destination_location' => 'Lampung', 'status' => 'pending']);
+        Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $empB1->id, 'destination_location' => 'Lampung', 'status' => 'pending']);
+        Sppd::create(['business_trip_id' => $trip->id, 'employee_id' => $empB2->id, 'destination_location' => 'Lampung', 'status' => 'pending']);
+
+        // Supervisor A: badge = 1, banner = 1, dashboard card = 1 SPPD menunggu, tabel pending hanya Bawahan A1
+        $this->actingAs($spvAUser);
+        $this->assertSame('1', \App\Filament\Admin\Resources\SppdApprovalResource::getNavigationBadge());
+        $bannerA = Livewire::test(\App\Filament\Admin\Widgets\DashboardWelcomeBannerWidget::class)
+            ->assertSee('Persetujuan SPPD');
+        $this->assertSame(1, $bannerA->instance()->getBannerData()['pendingSppd']);
+        Livewire::test(\App\Filament\Admin\Widgets\ExecutiveOverviewWidget::class)
+            ->assertSee('1 SPPD menunggu')
+            ->assertSee('1 total SPPD')
+            ->assertSee('1 Proses')
+            ->assertDontSee('3 SPPD menunggu')
+            ->assertDontSee('3 total SPPD');
+        Livewire::test(\App\Filament\Admin\Widgets\ExecutivePendingApprovalsWidget::class)
+            ->assertSee('Bawahan A1')
+            ->assertSee('Ke Lampung')
+            ->assertDontSee('SPPD •')
+            ->assertDontSee('Bawahan B1')
+            ->assertDontSee('Bawahan B2');
+        Livewire::test(\App\Filament\Admin\Widgets\WorkAreaSummaryWidget::class)
+            ->assertSee('Bawahan A1')
+            ->assertDontSee('Bawahan B1')
+            ->assertDontSee('Bawahan B2');
+        Livewire::test(\App\Filament\Admin\Widgets\ExecutiveRecentTripsWidget::class)
+            ->assertSee('Bawahan A1')
+            ->assertDontSee('Bawahan B1')
+            ->assertDontSee('Bawahan B2')
+            ->assertTableActionHidden('print_sppd', $sppdA1);
+
+        // Supervisor B: badge = 2, banner = 2, dashboard card = 2 SPPD menunggu
+        $this->actingAs($spvBUser);
+        $this->assertSame('2', \App\Filament\Admin\Resources\SppdApprovalResource::getNavigationBadge());
+        $bannerB = Livewire::test(\App\Filament\Admin\Widgets\DashboardWelcomeBannerWidget::class)
+            ->assertSee('Persetujuan SPPD');
+        $this->assertSame(2, $bannerB->instance()->getBannerData()['pendingSppd']);
+        Livewire::test(\App\Filament\Admin\Widgets\ExecutiveOverviewWidget::class)
+            ->assertSee('2 SPPD menunggu')
+            ->assertSee('2 total SPPD')
+            ->assertSee('2 Proses')
+            ->assertDontSee('3 SPPD menunggu')
+            ->assertDontSee('3 total SPPD');
     }
 }

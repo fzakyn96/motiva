@@ -226,6 +226,86 @@ class MasterDataUsernameImportExportTest extends TestCase
             'identity_number' => 'PKJ-904',
             'user_id' => $rakaUser->id,
         ]);
+
+        $rakaEmp = Employee::where('identity_number', 'PKJ-904')->firstOrFail();
+        Livewire::test(ManageEmployees::class)
+            ->callTableAction('edit', $rakaEmp, data: [
+                'identity_number' => 'PKJ-904',
+                'name' => 'Raka Pratama Updated',
+                'organization_id' => Organization::first()->id,
+                'department_id' => \App\Models\Department::first()->id,
+                'work_area_id' => $area->id,
+                'position_id' => \App\Models\Position::first()->id,
+                'account_mode' => 'auto',
+                'account_username' => 'raka.pratama',
+                'account_role' => 'Supervisor',
+                'base_salary' => 4500000,
+                'position_allowance' => 500000,
+                'overtime_work_mode' => 'non_shift',
+            ])
+            ->assertHasNoTableActionErrors();
+
+        $this->assertDatabaseHas('employees', [
+            'id' => $rakaEmp->id,
+            'name' => 'Raka Pratama Updated',
+        ]);
+        $this->assertTrue($rakaUser->fresh()->hasRole('Supervisor'));
+
+        // Test HR work-area isolation on Employee list, template, export, and import
+        $areaB = \App\Models\WorkArea::create(['department_id' => \App\Models\Department::first()->id, 'code' => 'REG2', 'name' => 'Regional 2']);
+        $empB = Employee::create([
+            'organization_id' => Organization::first()->id,
+            'department_id' => \App\Models\Department::first()->id,
+            'work_area_id' => $areaB->id,
+            'position_id' => \App\Models\Position::first()->id,
+            'name' => 'Pegawai Area B Rahasia',
+            'identity_number' => 'REG2-001',
+        ]);
+
+        $hrAreaAUser = User::factory()->create(['name' => 'HR Jakarta', 'username' => 'hr.jkt']);
+        $hrAreaAUser->assignRole('HR');
+        Employee::create([
+            'organization_id' => Organization::first()->id,
+            'department_id' => \App\Models\Department::first()->id,
+            'work_area_id' => $area->id,
+            'position_id' => \App\Models\Position::first()->id,
+            'user_id' => $hrAreaAUser->id,
+            'name' => 'HR Jakarta',
+            'identity_number' => 'JKT-HR-01',
+        ]);
+
+        $this->actingAs($hrAreaAUser);
+        $this->assertSame($area->id, \App\Filament\Admin\Resources\EmployeeResource::getHrWorkAreaId());
+        $visibleNips = \App\Filament\Admin\Resources\EmployeeResource::getEloquentQuery()->pluck('identity_number')->all();
+        $this->assertContains('PKJ-904', $visibleNips);
+        $this->assertNotContains('REG2-001', $visibleNips);
+
+        // Template for HR Area A must NOT include Area B or Area B employees
+        $areaATplResponse = $service->streamEmployeeImportTemplateXls($area->id);
+        ob_start();
+        $areaATplResponse->sendContent();
+        $areaATplContent = ob_get_clean();
+        $tmpAreaA = tempnam(sys_get_temp_dir(), 'tpl_area_a_');
+        file_put_contents($tmpAreaA, (string) $areaATplContent);
+        $zipA = new \ZipArchive();
+        $this->assertTrue($zipA->open($tmpAreaA) === true);
+        $sheet2AreaA = (string) $zipA->getFromName('xl/worksheets/sheet2.xml');
+        $zipA->close();
+        @unlink($tmpAreaA);
+
+        $this->assertStringContainsString('JKT — Jakarta', $sheet2AreaA);
+        $this->assertStringNotContainsString('REG2 — Regional 2', $sheet2AreaA);
+        $this->assertStringNotContainsString('Pegawai Area B Rahasia', $sheet2AreaA);
+
+        // Import by HR Area A: cannot overwrite Area B employee and forces new employees into Area A
+        Storage::disk('local')->put(
+            'imports/hr-area-a.csv',
+            "nip,nama_pegawai,username,role,area_kerja\nREG2-001,Hack Area B,hack.b,Staff,REG2\nJKT-NEW-01,Pegawai Baru JKT,pegawai.jkt,Staff,REG2\n"
+        );
+        $scopedStats = $service->importEmployees('imports/hr-area-a.csv', $area->id);
+        $this->assertSame(['created' => 1, 'updated' => 0, 'skipped' => 1], $scopedStats);
+        $this->assertDatabaseHas('employees', ['identity_number' => 'REG2-001', 'name' => 'Pegawai Area B Rahasia', 'work_area_id' => $areaB->id]);
+        $this->assertDatabaseHas('employees', ['identity_number' => 'JKT-NEW-01', 'work_area_id' => $area->id]);
     }
 }
 

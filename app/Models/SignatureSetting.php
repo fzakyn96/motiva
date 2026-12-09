@@ -2,11 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Schema;
 
 class SignatureSetting extends Model
 {
+    use UsesUuid;
+
     protected $fillable = [
         'allow_draw',
         'allow_upload',

@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class BusinessTrip extends Model
 {
+    use UsesUuid;
+
     protected $fillable = ['memo_id', 'activity_name', 'destination', 'start_date', 'end_date'];
 
     protected $casts = [
@@ -59,17 +63,17 @@ class BusinessTrip extends Model
                 $items = $document->relationLoaded('items') ? $document->items : $document->items()->get();
                 foreach ($items as $item) {
                     if (! empty($item->sppd_id)) {
-                        $sppdIds[] = (int) $item->sppd_id;
+                        $sppdIds[] = (string) $item->sppd_id;
                     }
                     if (! empty($item->sppd_ids) && is_array($item->sppd_ids)) {
                         foreach ($item->sppd_ids as $sid) {
-                            $sppdIds[] = (int) $sid;
+                            $sppdIds[] = (string) $sid;
                         }
                     }
                     if (! empty($item->sppd_cost_id)) {
                         $costSppdId = SppdCost::whereKey($item->sppd_cost_id)->value('sppd_id');
                         if ($costSppdId) {
-                            $sppdIds[] = (int) $costSppdId;
+                            $sppdIds[] = (string) $costSppdId;
                         }
                     }
                 }
@@ -78,7 +82,7 @@ class BusinessTrip extends Model
             $sppdIds = $document->sppds()->pluck('id')->all();
         }
 
-        $sppdIds = array_values(array_unique(array_filter(array_map('intval', $sppdIds))));
+        $sppdIds = array_values(array_unique(array_filter(array_map('strval', $sppdIds))));
 
         if (empty($sppdIds)) {
             return [];
@@ -89,7 +93,7 @@ class BusinessTrip extends Model
             ->get()
             ->pluck('employee.work_area_id')
             ->filter()
-            ->map(fn ($id) => (int) $id)
+            ->map(fn ($id) => (string) $id)
             ->unique()
             ->values()
             ->all();
@@ -105,6 +109,9 @@ class BusinessTrip extends Model
         if ($document instanceof self) {
             return $document->resolveRecapSignatories();
         }
+        if ($document instanceof OvertimeRecap) {
+            return $document->resolveSignatories();
+        }
 
         $tripIds = is_array($document->business_trip_ids ?? null) ? $document->business_trip_ids : [];
         if (! empty($document->business_trip_id) && ! in_array($document->business_trip_id, $tripIds)) {
@@ -116,21 +123,21 @@ class BusinessTrip extends Model
             $items = $document->relationLoaded('items') ? $document->items : $document->items()->get();
             foreach ($items as $item) {
                 if (! empty($item->sppd_id)) {
-                    $sppdIds[] = (int) $item->sppd_id;
+                    $sppdIds[] = (string) $item->sppd_id;
                 }
                 if (! empty($item->sppd_ids) && is_array($item->sppd_ids)) {
                     foreach ($item->sppd_ids as $sid) {
-                        $sppdIds[] = (int) $sid;
+                        $sppdIds[] = (string) $sid;
                     }
                 }
                 if (! empty($item->sppd_cost_id)) {
                     $costSppdId = SppdCost::whereKey($item->sppd_cost_id)->value('sppd_id');
                     if ($costSppdId) {
-                        $sppdIds[] = (int) $costSppdId;
+                        $sppdIds[] = (string) $costSppdId;
                     }
                 }
             }
-            $sppdIds = array_values(array_unique(array_filter(array_map('intval', $sppdIds))));
+            $sppdIds = array_values(array_unique(array_filter(array_map('strval', $sppdIds))));
             if (! empty($sppdIds)) {
                 $itemTripIds = Sppd::whereIn('id', $sppdIds)->whereNotNull('business_trip_id')->pluck('business_trip_id')->all();
                 $tripIds = array_values(array_unique(array_merge($tripIds, $itemTripIds)));
@@ -161,7 +168,7 @@ class BusinessTrip extends Model
     public static function createRecapApprovalFor(
         \Illuminate\Database\Eloquent\Model $document,
         ?Employee $requester = null,
-        ?int $departmentId = null
+        ?string $departmentId = null
     ): ApprovalRequest {
         $existing = ApprovalRequest::where('document_type', get_class($document))
             ->where('document_id', $document->getKey())
@@ -370,9 +377,9 @@ class BusinessTrip extends Model
      * @param  array<int, int|string>  $tripIds
      * @return array{prepared_by: ?Employee, checked_by: \Illuminate\Support\Collection<int, Employee>, approved_by: ?Employee}
      */
-    public static function resolveSignatoriesForTrips(array $tripIds, ?int $fallbackDeptId = null): array
+    public static function resolveSignatoriesForTrips(array $tripIds, ?string $fallbackDeptId = null): array
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $tripIds))));
+        $ids = array_values(array_unique(array_filter(array_map('strval', $tripIds))));
         $trips = ! empty($ids)
             ? static::with(['memo.creator', 'sppds.employee.department', 'sppds.employee.position', 'sppds.employee.manager.position'])->whereIn('id', $ids)->get()
             : collect();

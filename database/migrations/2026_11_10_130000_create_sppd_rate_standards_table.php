@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sppd_rate_standards', function (Blueprint $table) {
-            $table->id();
+            $table->uuid('id')->primary();
             $table->string('regulation_code')->default('ST-JTK-05');
             $table->string('category_code')->unique();
             $table->string('category_name');

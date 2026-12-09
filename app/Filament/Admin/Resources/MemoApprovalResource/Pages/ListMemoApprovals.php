@@ -3,7 +3,6 @@
 namespace App\Filament\Admin\Resources\MemoApprovalResource\Pages;
 
 use App\Filament\Admin\Resources\MemoApprovalResource;
-use App\Filament\Admin\Widgets\MemoOverviewWidget;
 use Filament\Resources\Components\Tab;
 use Filament\Resources\Pages\ListRecords;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,13 +16,6 @@ class ListMemoApprovals extends ListRecords
     protected function getHeaderActions(): array
     {
         return [];
-    }
-
-    protected function getHeaderWidgets(): array
-    {
-        return [
-            MemoOverviewWidget::class,
-        ];
     }
 
     public function getTabs(): array

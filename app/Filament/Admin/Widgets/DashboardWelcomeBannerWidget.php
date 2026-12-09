@@ -30,6 +30,7 @@ class DashboardWelcomeBannerWidget extends Widget
         $isExecutive = $user && ($user->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Division Head', 'Manager', 'Supervisor']) || $isBusinessDivisionHead);
         $isAllAccess = $user && ($user->hasAnyRole(['Superadmin', 'Admin', 'Division Head']) || $isBusinessDivisionHead || ($user->hasRole('HR') && ! $employee?->work_area_id));
         $isHrOrAdmin = $user && $user->hasAnyRole(['Superadmin', 'Admin', 'HR']);
+        $isSupervisorOnly = \App\Filament\Admin\Resources\SppdApprovalResource::isSupervisorOnly($user);
         $isManager = ($user?->hasRole('Manager') ?? false) && ! $isBusinessDivisionHead;
 
         $pendingMemo = 0;
@@ -60,9 +61,13 @@ class DashboardWelcomeBannerWidget extends Widget
                             ->orWhereHasMorph('document', [Memo::class], fn (Builder $mq) => $mq->whereHas('creator', fn (Builder $cq) => $cq->where('work_area_id', $employee->work_area_id)));
                     });
 
-                    $qSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
-                        $q->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
-                    });
+                    if ($isSupervisorOnly) {
+                        \App\Filament\Admin\Resources\SppdApprovalResource::applySupervisorSubordinateScope($qSppd, $employee);
+                    } else {
+                        $qSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
+                            $q->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
+                        });
+                    }
 
                     $qSppdCost->whereHasMorph('document', [SppdCost::class], function (Builder $q) use ($employee) {
                         $q->whereHas('sppd.employee', fn (Builder $eq) => $eq->where('work_area_id', $employee->work_area_id));
@@ -86,13 +91,17 @@ class DashboardWelcomeBannerWidget extends Widget
                             ->orWhereHas('creator', fn (Builder $cq) => $cq->where('manager_id', $employee->id));
                     });
 
-                    $qSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
-                        $q->whereHas('employee', function (Builder $eq) use ($employee) {
-                            $eq->where('department_id', $employee->department_id)
-                                ->orWhere('manager_id', $employee->id)
-                                ->orWhere('id', $employee->id);
+                    if ($isSupervisorOnly) {
+                        \App\Filament\Admin\Resources\SppdApprovalResource::applySupervisorSubordinateScope($qSppd, $employee);
+                    } else {
+                        $qSppd->whereHasMorph('document', [Sppd::class], function (Builder $q) use ($employee) {
+                            $q->whereHas('employee', function (Builder $eq) use ($employee) {
+                                $eq->where('department_id', $employee->department_id)
+                                    ->orWhere('manager_id', $employee->id)
+                                    ->orWhere('id', $employee->id);
+                            });
                         });
-                    });
+                    }
 
                     $qSppdCost->whereHasMorph('document', [SppdCost::class], function (Builder $q) use ($employee) {
                         $q->whereHas('sppd.employee', function (Builder $eq) use ($employee) {
@@ -117,6 +126,13 @@ class DashboardWelcomeBannerWidget extends Widget
 
             if (OvertimeApprovalResource::canViewAny()) {
                 $pendingOvertime = OvertimeApprovalResource::getEloquentQuery()->where('status', 'pending')->count();
+            }
+
+            if (\App\Filament\Admin\Resources\OvertimeRecapApprovalResource::canViewAny()) {
+                $pendingOvertime += \App\Filament\Admin\Support\RecapTableSupport::countActionablePending(
+                    \App\Filament\Admin\Resources\OvertimeRecapApprovalResource::getEloquentQuery(),
+                    $user
+                );
             }
 
             if ($isHrOrAdmin) {

@@ -234,7 +234,7 @@ class RoleMenuAccessControlTest extends TestCase
         $this->assertSame('Keuangan', SppdCostResource::getNavigationGroup());
         $this->assertSame(2, SppdCostResource::getNavigationSort());
         $this->assertSame('Keuangan', SppdRateStandardResource::getNavigationGroup());
-        $this->assertSame(3, SppdRateStandardResource::getNavigationSort());
+        $this->assertSame(1, SppdRateStandardResource::getNavigationSort());
 
         // 4. Grup Log (Audit Trail)
         $this->assertSame('Log', MemoLogResource::getNavigationGroup());

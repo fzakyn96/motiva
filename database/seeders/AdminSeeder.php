@@ -25,7 +25,7 @@ class AdminSeeder extends Seeder
         }
 
         // Buat role Superadmin jika belum ada
-        $roleSuperadmin = \Spatie\Permission\Models\Role::firstOrCreate([
+        $roleSuperadmin = \App\Models\Role::firstOrCreate([
             'name' => 'Superadmin',
             'guard_name' => 'web',
         ]);

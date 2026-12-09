@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\UsesUuid;
+
 use Illuminate\Database\Eloquent\Model;
 
 class ApprovalRequest extends Model
 {
+    use UsesUuid;
+
     protected $fillable = ['document_type', 'document_id', 'approval_policy_id', 'requester_employee_id', 'status'];
 
     public function document()

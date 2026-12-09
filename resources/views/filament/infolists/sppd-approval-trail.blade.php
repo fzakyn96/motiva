@@ -23,7 +23,17 @@
 
 <div class="space-y-4">
     {{-- Banner Ringkasan Status --}}
-    @if ($record->status === 'approved')
+    @if ($record->status === 'draft')
+        <div class="flex items-start gap-3 rounded-xl p-4 bg-gray-50 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10">
+            <x-filament::icon icon="heroicon-m-document-text" class="w-5 h-5 shrink-0 mt-0.5" style="color: #6b7280;" />
+            <div>
+                <h4 class="font-bold text-sm text-gray-950 dark:text-white">Belum Diajukan untuk Persetujuan</h4>
+                <p class="text-xs text-gray-600 dark:text-white mt-1 leading-relaxed">
+                    Formulir SPPD ini masih berstatus draf dan belum diajukan ke tahap persetujuan. Silakan periksa kembali data di bawah, lalu klik tombol <strong>Ajukan SPPD</strong> untuk mengirim ke proses persetujuan.
+                </p>
+            </div>
+        </div>
+    @elseif ($record->status === 'approved')
         <div class="flex items-start gap-3 rounded-xl p-4 bg-gray-50 ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10">
             <x-filament::icon icon="heroicon-m-check-circle" class="w-5 h-5 shrink-0 mt-0.5" style="color: #10b981;" />
             <div>
@@ -75,7 +85,8 @@
         </div>
     @endif
 
-    {{-- Grid Dua Tahap Persetujuan --}}
+    {{-- Grid Dua Tahap Persetujuan (hanya tampil setelah SPPD diajukan / bukan draft) --}}
+    @if ($record->status !== 'draft')
     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         {{-- KARTU STEP 1: SUPERVISOR --}}
         <div class="rounded-xl p-4 bg-white shadow-sm ring-1 ring-gray-950/5 dark:bg-white/5 dark:ring-white/10 transition-all">
@@ -239,4 +250,5 @@
             </div>
         </div>
     </div>
+    @endif
 </div>

@@ -9,17 +9,17 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('work_areas', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('department_id')->constrained('departments')->noActionOnDelete();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('department_id')->constrained('departments')->noActionOnDelete();
             $table->string('code', 50)->unique();
             $table->string('name');
-            $table->foreignId('coordinator_employee_id')->nullable()->constrained('employees')->noActionOnDelete();
+            $table->foreignUuid('coordinator_employee_id')->nullable()->constrained('employees')->noActionOnDelete();
             $table->text('description')->nullable();
             $table->timestamps();
         });
 
         Schema::table('employees', function (Blueprint $table) {
-            $table->foreignId('work_area_id')
+            $table->foreignUuid('work_area_id')
                 ->nullable()
                 ->after('department_id')
                 ->constrained('work_areas')

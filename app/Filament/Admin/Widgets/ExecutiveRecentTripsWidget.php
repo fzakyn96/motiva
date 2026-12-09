@@ -2,6 +2,7 @@
 
 namespace App\Filament\Admin\Widgets;
 
+use App\Filament\Admin\Resources\SppdApprovalResource;
 use App\Filament\Admin\Resources\SppdCostResource;
 use App\Filament\Admin\Resources\SppdResource;
 use App\Models\Sppd;
@@ -36,7 +37,9 @@ class ExecutiveRecentTripsWidget extends BaseWidget
             ->with(['employee.position', 'employee.workArea', 'employee.department', 'businessTrip', 'cost'])
             ->latest('id');
 
-        if (! $isAllAccess && $employee) {
+        if (SppdApprovalResource::isSupervisorOnly($user) && $employee) {
+            $query->whereHas('employee', fn (Builder $q) => SppdApprovalResource::applySupervisorEmployeeFilter($q, $employee));
+        } elseif (! $isAllAccess && $employee) {
             $query->whereHas('employee', function (Builder $q) use ($employee) {
                 if ($employee->work_area_id) {
                     $q->where('work_area_id', $employee->work_area_id);
@@ -148,12 +151,12 @@ class ExecutiveRecentTripsWidget extends BaseWidget
                     ->button()
                     ->size('sm')
                     ->color('info')
-                    ->visible(fn (Sppd $record) => $record->status !== 'draft')
+                    ->visible(fn (Sppd $record) => $record->status === 'approved')
                     ->url(fn (Sppd $record) => route('sppds.print', $record))
                     ->openUrlInNewTab(),
 
                 Tables\Actions\Action::make('view_sppd')
-                    ->label('Detail')
+                    ->label('Review')
                     ->icon('heroicon-o-eye')
                     ->button()
                     ->size('sm')

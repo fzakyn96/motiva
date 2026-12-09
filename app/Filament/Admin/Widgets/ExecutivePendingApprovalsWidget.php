@@ -4,12 +4,14 @@ namespace App\Filament\Admin\Widgets;
 
 use App\Filament\Admin\Resources\MemoResource;
 use App\Filament\Admin\Resources\OfficialTravelRecapResource;
+use App\Filament\Admin\Resources\OvertimeRecapResource;
 use App\Filament\Admin\Resources\SppdCostApprovalResource;
 use App\Filament\Admin\Resources\SppdResource;
 use App\Filament\Admin\Resources\TransportAccommodationRecapResource;
 use App\Models\ApprovalRequest;
 use App\Models\Memo;
 use App\Models\OfficialTravelRecap;
+use App\Models\OvertimeRecap;
 use App\Models\Sppd;
 use App\Models\SppdCost;
 use App\Models\TransportAccommodationRecap;
@@ -50,25 +52,15 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                 ApprovalRequest::query()->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class]),
                 $user
             );
-            $query->whereIn('id', ! empty($recapIds) ? $recapIds : [0]);
+            $query->whereIn('id', ! empty($recapIds) ? $recapIds : ['00000000-0000-0000-0000-000000000000']);
         } elseif (! $isAllAccess && $employee) {
             $isSupervisorOnly = $user?->hasRole('Supervisor') && ! $user->hasAnyRole(['Manager', 'Division Head', 'Superadmin', 'Admin', 'HR']);
 
             if ($isSupervisorOnly) {
-                // Supervisor only approves SPPD at Step 1 (Supervisor step still pending)
+                // Supervisor only approves SPPD at Step 1 (Supervisor step still pending) for their subordinates
                 $query->where('document_type', Sppd::class);
                 \App\Filament\Admin\Resources\SppdApprovalResource::applyActionablePendingScope($query, $user);
-                $query->whereHasMorph('document', [Sppd::class], function (Builder $sq) use ($employee) {
-                    $sq->whereHas('employee', function ($eq) use ($employee) {
-                        if ($employee->work_area_id) {
-                            $eq->where('work_area_id', $employee->work_area_id);
-                        } else {
-                            $eq->where('department_id', $employee->department_id)
-                                ->orWhere('manager_id', $employee->id)
-                                ->orWhere('id', $employee->id);
-                        }
-                    });
-                });
+                \App\Filament\Admin\Resources\SppdApprovalResource::applySupervisorSubordinateScope($query, $employee);
             } else {
                 $query->where(function (Builder $q) use ($user, $employee) {
                     // 1. Memo
@@ -114,14 +106,14 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                                 });
                             });
                     })
-                    // 4 & 5. Rekap Tiket & Akomodasi serta Rekap Perjalanan Dinas (hanya yang berwenang di step saat ini)
+                    // 4, 5 & 6. Rekap Tiket & Akomodasi, Rekap Perjalanan Dinas, serta Rekap Bulanan Lembur (hanya yang berwenang di step saat ini)
                     ->orWhereIn('id', (function () use ($user): array {
                         $recapIds = \App\Filament\Admin\Support\RecapTableSupport::actionablePendingIds(
-                            ApprovalRequest::query()->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class]),
+                            ApprovalRequest::query()->whereIn('document_type', [TransportAccommodationRecap::class, OfficialTravelRecap::class, OvertimeRecap::class]),
                             $user
                         );
 
-                        return ! empty($recapIds) ? $recapIds : [0];
+                        return ! empty($recapIds) ? $recapIds : ['00000000-0000-0000-0000-000000000000'];
                     })());
                 });
             }
@@ -143,6 +135,7 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                                 SppdCost::class => 'BIAYA SPPD',
                                 TransportAccommodationRecap::class => 'REKAP TIKET',
                                 OfficialTravelRecap::class => 'REKAP DINAS',
+                                OvertimeRecap::class => 'REKAP LEMBUR',
                                 default => class_basename($state),
                             };
                         })
@@ -153,6 +146,7 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                                 SppdCost::class => 'danger',
                                 TransportAccommodationRecap::class => 'success',
                                 OfficialTravelRecap::class => 'info',
+                                OvertimeRecap::class => 'warning',
                                 default => 'gray',
                             };
                         }),
@@ -169,7 +163,9 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
 
                             if ($doc instanceof Sppd) {
                                 $dest = $doc->businessTrip?->destination ?? ($doc->destination_location ?? '-');
-                                return ($doc->sppd_number ?: 'SPPD') . ' • Ke ' . $dest;
+                                $prefix = $doc->sppd_number ? "{$doc->sppd_number} • " : '';
+
+                                return "{$prefix}Ke {$dest}";
                             }
 
                             if ($doc instanceof SppdCost) {
@@ -187,7 +183,19 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                                 return ($doc->period_label ?: 'Rekap Dinas') . ' • ' . ($doc->work_name ?: 'Rekap Perjalanan Dinas');
                             }
 
+                            if ($doc instanceof OvertimeRecap) {
+                                return ($doc->period_label ?: 'Rekap Lembur') . ' • ' . ($doc->work_name ?: 'Rekap Bulanan Lembur');
+                            }
+
                             return '-';
+                        })
+                        ->description(function (ApprovalRequest $record): ?string {
+                            $doc = $record->document;
+                            if ($doc instanceof Sppd) {
+                                return $doc->employee?->name;
+                            }
+
+                            return null;
                         })
                         ->weight('bold')
                         ->wrap(),
@@ -260,12 +268,13 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                         SppdCost::class => 'Biaya SPPD',
                         TransportAccommodationRecap::class => 'Rekap Tiket & Akomodasi',
                         OfficialTravelRecap::class => 'Rekap Perjalanan Dinas',
+                        OvertimeRecap::class => 'Rekap Bulanan Lembur',
                     ]),
             ])
             ->actions([
                 Tables\Actions\Action::make('review')
-                    ->label('Proses')
-                    ->icon('heroicon-o-play-circle')
+                    ->label('Review')
+                    ->icon('heroicon-o-eye')
                     ->button()
                     ->size('sm')
                     ->color('warning')
@@ -288,6 +297,9 @@ class ExecutivePendingApprovalsWidget extends BaseWidget
                         }
                         if ($doc instanceof OfficialTravelRecap && OfficialTravelRecapResource::canView($doc)) {
                             return OfficialTravelRecapResource::getUrl('view', ['record' => $doc->id]);
+                        }
+                        if ($doc instanceof OvertimeRecap && OvertimeRecapResource::canView($doc)) {
+                            return OvertimeRecapResource::getUrl('view', ['record' => $doc->id]);
                         }
                         return '#';
                     }),

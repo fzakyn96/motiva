@@ -162,7 +162,7 @@ class SppdApprovalResource extends Resource
         }
 
         foreach (static::siblingRequests($record, 'pending') as $sibling) {
-            if ((int) $sibling->id !== (int) $record->id && static::canUserActOnApproval($sibling, $user)) {
+            if ((string) $sibling->id !== (string) $record->id && static::canUserActOnApproval($sibling, $user)) {
                 return $sibling;
             }
         }
@@ -219,6 +219,32 @@ class SppdApprovalResource extends Resource
         ];
     }
 
+    public static function applySupervisorEmployeeFilter(Builder $empQuery, \App\Models\Employee $supervisor): Builder
+    {
+        if ($supervisor->work_area_id) {
+            $empQuery->where('work_area_id', $supervisor->work_area_id);
+        }
+
+        return $empQuery->where(function (Builder $sub) use ($supervisor) {
+            $sub->where('manager_id', $supervisor->id)
+                ->orWhere(function (Builder $fallback) {
+                    $fallback->whereDoesntHave('manager', function (Builder $mq) {
+                        $mq->whereHas('user.roles', fn (Builder $rq) => $rq->where('name', 'Supervisor'))
+                            ->orWhereHas('position', fn (Builder $pq) => $pq->where('level', 2)->orWhere('code', 'SPV')->orWhere('name', 'like', '%SUPERVISOR%'));
+                    });
+                });
+        });
+    }
+
+    public static function applySupervisorSubordinateScope(Builder $query, \App\Models\Employee $supervisor): Builder
+    {
+        return $query->whereHasMorph('document', [Sppd::class], function (Builder $sppdQuery) use ($supervisor) {
+            $sppdQuery->whereHas('employee', function (Builder $empQuery) use ($supervisor) {
+                static::applySupervisorEmployeeFilter($empQuery, $supervisor);
+            });
+        });
+    }
+
     public static function getEloquentQuery(): Builder
     {
         // Auto-heal: jika ada SPPD pending yang belum memiliki ApprovalRequest, sinkronkan otomatis
@@ -245,23 +271,7 @@ class SppdApprovalResource extends Resource
         }
 
         if (static::isSupervisorOnly($user)) {
-            return $query->whereHasMorph('document', [Sppd::class], function (Builder $sppdQuery) use ($employee) {
-                $sppdQuery->whereHas('employee', function (Builder $empQuery) use ($employee) {
-                    if ($employee->work_area_id) {
-                        $empQuery->where('work_area_id', $employee->work_area_id);
-                    }
-
-                    $empQuery->where(function (Builder $sub) use ($employee) {
-                        $sub->where('manager_id', $employee->id)
-                            ->orWhere(function (Builder $fallback) {
-                                $fallback->whereDoesntHave('manager', function (Builder $mq) {
-                                    $mq->whereHas('user.roles', fn (Builder $rq) => $rq->where('name', 'Supervisor'))
-                                        ->orWhereHas('position', fn (Builder $pq) => $pq->where('level', 2)->orWhere('code', 'SPV')->orWhere('name', 'like', '%SUPERVISOR%'));
-                                });
-                            });
-                    });
-                });
-            });
+            return static::applySupervisorSubordinateScope($query, $employee);
         }
 
         if ($employee->work_area_id) {
@@ -310,6 +320,15 @@ class SppdApprovalResource extends Resource
                     Tables\Columns\TextColumn::make('agenda')
                         ->label('Agenda')
                         ->state(fn (ApprovalRequest $record) => $record->document?->assignment_purpose ?: ($record->document?->businessTrip?->memo?->agenda ?: ($record->document?->businessTrip?->activity_name ?: '-')))
+                        ->description(function (ApprovalRequest $record): ?string {
+                            $emp = $record->document?->employee;
+                            if (! $emp) {
+                                return null;
+                            }
+                            $pos = $emp->position?->name;
+
+                            return $pos ? "{$emp->name} ({$pos})" : $emp->name;
+                        })
                         ->wrap()
                         ->weight('bold')
                         ->searchable(query: function (Builder $query, string $search): Builder {
@@ -418,8 +437,8 @@ class SppdApprovalResource extends Resource
             ])
             ->actions([
                 Tables\Actions\Action::make('review')
-                    ->label('Proses')
-                    ->icon('heroicon-o-play-circle')
+                    ->label('Review')
+                    ->icon('heroicon-o-eye')
                     ->button()
                     ->size('sm')
                     ->color('warning')
@@ -441,7 +460,7 @@ class SppdApprovalResource extends Resource
                     ->color('info')
                     ->url(fn (ApprovalRequest $record) => route('sppds.print', $record->document_id))
                     ->openUrlInNewTab()
-                    ->visible(fn (ApprovalRequest $record) => $record->document?->status !== 'draft'),
+                    ->visible(fn (ApprovalRequest $record): bool => $record->document instanceof Sppd && SppdResource::canPrint($record->document)),
             ])
             ->bulkActions([
                 Tables\Actions\BulkActionGroup::make([

@@ -58,7 +58,10 @@ class ExecutivePipelineChartWidget extends ChartWidget
 
         // 2. SPPD Query
         $sppdQuery = Sppd::query();
-        if ($workAreaId) {
+        $user = $scope['user'] ?? (\Filament\Facades\Filament::auth()->user() ?? auth()->user());
+        if (\App\Filament\Admin\Resources\SppdApprovalResource::isSupervisorOnly($user) && $employee) {
+            $sppdQuery->whereHas('employee', fn (Builder $eq) => \App\Filament\Admin\Resources\SppdApprovalResource::applySupervisorEmployeeFilter($eq, $employee));
+        } elseif ($workAreaId) {
             $sppdQuery->whereHas('employee', fn (Builder $eq) => $eq->where('work_area_id', $workAreaId));
         } elseif (! $isAllAccess && $employee) {
             $sppdQuery->whereHas('employee', function (Builder $q) use ($employee) {

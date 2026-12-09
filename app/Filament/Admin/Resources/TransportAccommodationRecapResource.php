@@ -35,7 +35,7 @@ class TransportAccommodationRecapResource extends Resource
 
     protected static ?string $pluralModelLabel = 'Rekap Biaya Tiket & Akomodasi';
 
-    protected static ?int $navigationSort = 1;
+    protected static ?int $navigationSort = 4;
 
     public static function shouldRegisterNavigation(): bool
     {
@@ -51,14 +51,14 @@ class TransportAccommodationRecapResource extends Resource
         return (bool) $user?->hasAnyRole(['Superadmin', 'Admin', 'HR', 'Manager', 'Division Head', 'Supervisor']);
     }
 
-    public static function getHrWorkAreaId(): ?int
+    public static function getHrWorkAreaId(): ?string
     {
         $user = \Filament\Facades\Filament::auth()->user() ?? auth()->user();
         if (! $user || ! $user->hasRole('HR') || $user->hasAnyRole(['Superadmin', 'Admin', 'Manager', 'Division Head'])) {
             return null;
         }
 
-        return $user->employee?->work_area_id ? (int) $user->employee->work_area_id : null;
+        return $user->employee?->work_area_id ? (string) $user->employee->work_area_id : null;
     }
 
     public static function canView(Model $record): bool
@@ -120,8 +120,7 @@ class TransportAccommodationRecapResource extends Resource
                     $q->orWhereHas('items', function (\Illuminate\Database\Eloquent\Builder $iq) use ($areaSppdIds) {
                         $iq->where(function (\Illuminate\Database\Eloquent\Builder $jq) use ($areaSppdIds) {
                             foreach ($areaSppdIds as $sid) {
-                                $jq->orWhereJsonContains('sppd_ids', (int) $sid)
-                                    ->orWhereJsonContains('sppd_ids', (string) $sid);
+                                $jq->orWhereJsonContains('sppd_ids', strtolower((string) $sid));
                             }
                         });
                     });
@@ -224,8 +223,7 @@ class TransportAccommodationRecapResource extends Resource
                                             $q->where(fn ($nq) => $nq->whereNull('sppd_id')->whereNull('sppd_ids'))
                                                 ->orWhereHas('sppd.employee', fn ($eq) => $eq->where('work_area_id', $hrAreaId));
                                             foreach ($areaSppdIds as $sid) {
-                                                $q->orWhereJsonContains('sppd_ids', (int) $sid)
-                                                    ->orWhereJsonContains('sppd_ids', (string) $sid);
+                                                $q->orWhereJsonContains('sppd_ids', strtolower((string) $sid));
                                             }
                                         });
                                     }
@@ -235,12 +233,20 @@ class TransportAccommodationRecapResource extends Resource
                             )
                             ->label('Daftar Item Transportasi / Hotel')
                             ->addActionLabel('Tambah Item')
+                            ->addable(fn (Forms\Get $get): bool => ($get('grouping_mode') ?? 'per_employee') !== 'combined')
                             ->reorderableWithButtons()
                             ->orderColumn('sort_order')
                             ->schema([
                                 Forms\Components\Select::make('sppd_ids')
                                     ->label('Pegawai / SPPD Terkait (Bisa pilih > 1 untuk invoice gabungan)')
                                     ->multiple()
+                                    ->default(function (Forms\Get $get): array {
+                                        if (($get('../../grouping_mode') ?? 'per_employee') !== 'combined') {
+                                            return [];
+                                        }
+
+                                        return static::resolveTripSppdIds($get('../../business_trip_ids'));
+                                    })
                                     ->options(function () {
                                         $hrAreaId = static::getHrWorkAreaId();
 
@@ -264,29 +270,49 @@ class TransportAccommodationRecapResource extends Resource
                                     ])
                                     ->default('transport')
                                     ->dehydrated(false)
+                                    ->afterStateHydrated(function (Forms\Components\Select $component, $state, Forms\Get $get): void {
+                                        if (! empty($state)) {
+                                            return;
+                                        }
+                                        $desc = strtolower((string) ($get('description') ?? ''));
+                                        $component->state((str_contains($desc, 'hotel') || str_contains($desc, 'akomodasi')) ? 'hotel' : 'transport');
+                                    })
                                     ->live()
                                     ->afterStateUpdated(fn ($state, Forms\Set $set, Forms\Get $get) => static::populateItemFromSppds($get('sppd_ids'), $state ?? 'transport', $set, $get, $setting))
                                     ->columnSpan(1),
                                 Forms\Components\Textarea::make('description')
                                     ->label('Keterangan')
                                     ->placeholder('Contoh: Tiket Pesawat Dewi Fitriana - Mita Septiana dari CGK-BTH tanggal 17 Februari 2026')
+                                    ->default(function (Forms\Get $get): ?string {
+                                        if (($get('../../grouping_mode') ?? 'per_employee') !== 'combined') {
+                                            return null;
+                                        }
+
+                                        $sppdIds = static::resolveTripSppdIds($get('../../business_trip_ids'));
+
+                                        return ! empty($sppdIds)
+                                            ? static::buildItemDescriptionFromSppds($sppdIds, $get('item_category') ?? 'transport')
+                                            : null;
+                                    })
                                     ->rows(2)
                                     ->required()
                                     ->columnSpanFull(),
                                 Forms\Components\TextInput::make('amount')
                                     ->label('Jumlah')
                                     ->numeric()
+                                    ->integer()
+                                    ->formatStateUsing(fn ($state) => $state !== null && $state !== '' ? (int) round((float) $state) : $state)
                                     ->prefix('Rp')
                                     ->placeholder('Masukkan nominal sesuai invoice')
                                     ->required()
-                                    ->live(debounce: 300)
+                                    ->live(onBlur: true)
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) use ($setting): void {
-                                        $amount = (float) ($state ?? 0);
+                                        $amount = (int) round((float) ($state ?? 0));
                                         $hasInvoice = ! empty($get('evidence_files'));
                                         $serviceFeePercent = (float) $setting->transport_service_fee_percent;
                                         $serviceFee = ($hasInvoice && $serviceFeePercent > 0)
-                                            ? round($amount * ($serviceFeePercent / 100), 0)
-                                            : (float) ($get('service_fee') ?? 0);
+                                            ? (int) round($amount * ($serviceFeePercent / 100))
+                                            : (int) round((float) ($get('service_fee') ?? 0));
                                         if ($hasInvoice && $serviceFeePercent > 0) {
                                             $set('service_fee', $serviceFee);
                                         }
@@ -295,18 +321,22 @@ class TransportAccommodationRecapResource extends Resource
                                 Forms\Components\TextInput::make('service_fee')
                                     ->label('Service Fee')
                                     ->numeric()
+                                    ->integer()
+                                    ->formatStateUsing(fn ($state) => $state !== null && $state !== '' ? (int) round((float) $state) : $state)
                                     ->prefix('Rp')
                                     ->default(0)
                                     ->required()
-                                    ->live(debounce: 300)
+                                    ->live(onBlur: true)
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get): void {
-                                        $amount = (float) ($get('amount') ?? 0);
-                                        $serviceFee = (float) ($state ?? 0);
+                                        $amount = (int) round((float) ($get('amount') ?? 0));
+                                        $serviceFee = (int) round((float) ($state ?? 0));
                                         $set('total_amount', $amount + $serviceFee);
                                     }),
                                 Forms\Components\TextInput::make('total_amount')
                                     ->label('Total Biaya')
                                     ->numeric()
+                                    ->integer()
+                                    ->formatStateUsing(fn ($state) => $state !== null && $state !== '' ? (int) round((float) $state) : $state)
                                     ->prefix('Rp')
                                     ->disabled()
                                     ->dehydrated()
@@ -321,10 +351,10 @@ class TransportAccommodationRecapResource extends Resource
                                     ->downloadable()
                                     ->live()
                                     ->afterStateUpdated(function ($state, Forms\Set $set, Forms\Get $get) use ($setting): void {
-                                        $amount = (float) ($get('amount') ?? 0);
+                                        $amount = (int) round((float) ($get('amount') ?? 0));
                                         $serviceFeePercent = (float) $setting->transport_service_fee_percent;
                                         if (! empty($state) && $serviceFeePercent > 0) {
-                                            $fee = round($amount * ($serviceFeePercent / 100), 0);
+                                            $fee = (int) round($amount * ($serviceFeePercent / 100));
                                             $set('service_fee', $fee);
                                             $set('total_amount', $amount + $fee);
                                         }
@@ -340,7 +370,7 @@ class TransportAccommodationRecapResource extends Resource
 
     public static function populateFromBusinessTrip(mixed $tripIds, string $mode, Forms\Set $set, ReimbursementSetting $setting): void
     {
-        $ids = is_array($tripIds) ? array_values(array_filter(array_map('intval', $tripIds))) : ($tripIds ? [(int) $tripIds] : []);
+        $ids = is_array($tripIds) ? array_values(array_filter(array_map('strval', $tripIds))) : ($tripIds ? [(string) $tripIds] : []);
         if (empty($ids)) {
             return;
         }
@@ -354,7 +384,7 @@ class TransportAccommodationRecapResource extends Resource
         $hrAreaId = static::getHrWorkAreaId();
         $allSppds = $trips->flatMap->sppds;
         if ($hrAreaId) {
-            $allSppds = $allSppds->filter(fn ($s) => (int) ($s->employee?->work_area_id ?? 0) === $hrAreaId)->values();
+            $allSppds = $allSppds->filter(fn ($s) => (string) ($s->employee?->work_area_id ?? '') === $hrAreaId)->values();
         }
         $deptId = $allSppds->first()?->employee?->department_id ?? $firstTrip->memo?->department_id;
         $rawDate = $allSppds->pluck('departure_date')->filter()->sort()->first() ?? $firstTrip->start_date ?? now();
@@ -413,7 +443,21 @@ class TransportAccommodationRecapResource extends Resource
                 $autoItems[] = [
                     'sppd_ids' => $hotelSppdIds,
                     'item_category' => 'hotel',
-                    'description' => 'Hotel / Akomodasi an ' . implode(', ', array_unique($hotelNames)) . " di {$dest} periode {$dateText}",
+                    'description' => 'Hotel / Akomodasi ' . implode(' - ', array_unique($hotelNames)) . " tujuan {$dest} periode {$dateText}",
+                    'amount' => null,
+                    'service_fee' => 0,
+                    'total_amount' => 0,
+                    'evidence_files' => [],
+                ];
+            }
+
+            if (empty($autoItems) && $allSppds->isNotEmpty()) {
+                $allIds = $allSppds->pluck('id')->map(fn ($id) => (string) $id)->values()->all();
+                $allNames = $allSppds->map(fn ($s) => $s->employee?->name)->filter()->unique()->values()->all();
+                $autoItems[] = [
+                    'sppd_ids' => $allIds,
+                    'item_category' => 'transport',
+                    'description' => 'Tiket / Transportasi ' . implode(' - ', $allNames) . " tujuan {$dest} periode {$dateText}",
                     'amount' => null,
                     'service_fee' => 0,
                     'total_amount' => 0,
@@ -423,7 +467,7 @@ class TransportAccommodationRecapResource extends Resource
         } else {
             foreach ($trips as $trip) {
                 foreach ($trip->sppds as $sppd) {
-                    if ($hrAreaId && (int) ($sppd->employee?->work_area_id ?? 0) !== $hrAreaId) {
+                    if ($hrAreaId && (string) ($sppd->employee?->work_area_id ?? '') !== $hrAreaId) {
                         continue;
                     }
                     $cost = $sppd->cost;
@@ -431,8 +475,8 @@ class TransportAccommodationRecapResource extends Resource
                         continue;
                     }
                     $empName = $sppd->employee?->name ?? '-';
-                    $origin = $sppd->origin_location ?: 'Jakarta';
                     $dest = $sppd->destination_location ?: ($trip->destination ?? '-');
+                    $itemDateText = Carbon::parse($sppd->departure_date ?? $trip->start_date ?? now())->locale('id')->translatedFormat('F Y');
                     $tAmt = (float) $cost->transport_terminal_total + (float) $cost->transport_ticket_total + (float) $cost->transport_local_total + (float) $cost->overseas_transport;
                     $hAmt = (float) $cost->hotel_total + (float) $cost->overseas_hotel_meal;
 
@@ -440,7 +484,7 @@ class TransportAccommodationRecapResource extends Resource
                         $autoItems[] = [
                             'sppd_ids' => [$sppd->id],
                             'item_category' => 'transport',
-                            'description' => "Transportasi {$empName} ({$origin} - {$dest})",
+                            'description' => "Tiket / Transportasi {$empName} tujuan {$dest} periode {$itemDateText}",
                             'amount' => null,
                             'service_fee' => 0,
                             'total_amount' => 0,
@@ -451,7 +495,7 @@ class TransportAccommodationRecapResource extends Resource
                         $autoItems[] = [
                             'sppd_ids' => [$sppd->id],
                             'item_category' => 'hotel',
-                            'description' => "Akomodasi / Hotel {$empName} di {$dest}",
+                            'description' => "Hotel / Akomodasi {$empName} tujuan {$dest} periode {$itemDateText}",
                             'amount' => null,
                             'service_fee' => 0,
                             'total_amount' => 0,
@@ -465,6 +509,53 @@ class TransportAccommodationRecapResource extends Resource
         if (! empty($autoItems)) {
             $set('items', $autoItems);
         }
+    }
+
+    /**
+     * @return list<int>
+     */
+    public static function resolveTripSppdIds(mixed $tripIds): array
+    {
+        $ids = is_array($tripIds) ? array_values(array_filter(array_map('strval', $tripIds))) : ($tripIds ? [(string) $tripIds] : []);
+        if (empty($ids)) {
+            return [];
+        }
+
+        $hrAreaId = static::getHrWorkAreaId();
+
+        return Sppd::query()
+            ->whereIn('business_trip_id', $ids)
+            ->when($hrAreaId, fn ($q) => $q->whereHas('employee', fn ($eq) => $eq->where('work_area_id', $hrAreaId)))
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn ($id) => (string) $id)
+            ->values()
+            ->all();
+    }
+
+    public static function buildItemDescriptionFromSppds(array $sppdIds, string $category): ?string
+    {
+        if (empty($sppdIds)) {
+            return null;
+        }
+
+        $sppds = Sppd::with(['employee', 'businessTrip'])->whereIn('id', $sppdIds)->get();
+        if ($sppds->isEmpty()) {
+            return null;
+        }
+
+        $names = implode(' - ', array_unique($sppds->map(fn ($s) => $s->employee?->name ?? '-')->values()->all()));
+        $first = $sppds->first();
+        $dest = $sppds->pluck('destination_location')->filter()->unique()->implode(', ')
+            ?: ($first->businessTrip?->destination ?? '-');
+        $rawDate = $sppds->pluck('departure_date')->filter()->sort()->first()
+            ?? $first->businessTrip?->start_date
+            ?? now();
+        $dateText = Carbon::parse($rawDate)->locale('id')->translatedFormat('F Y');
+
+        return $category === 'hotel'
+            ? "Hotel / Akomodasi {$names} tujuan {$dest} periode {$dateText}"
+            : "Tiket / Transportasi {$names} tujuan {$dest} periode {$dateText}";
     }
 
     public static function populateItemFromSppds(mixed $sppdIds, string $category, Forms\Set $set, Forms\Get $get, ReimbursementSetting $setting): void
@@ -623,17 +714,21 @@ class TransportAccommodationRecapResource extends Resource
                                 if (! $hrAreaId) {
                                     return $items;
                                 }
-                                $areaSppdIds = Sppd::whereHas('employee', fn ($eq) => $eq->where('work_area_id', $hrAreaId))->pluck('id')->map(fn ($id) => (int) $id)->all();
+                                $areaSppdIds = Sppd::whereHas('employee', fn ($eq) => $eq->where('work_area_id', $hrAreaId))
+                                    ->pluck('id')
+                                    ->map(fn ($id) => strtolower((string) $id))
+                                    ->all();
+                                $normalizedHrAreaId = strtolower((string) $hrAreaId);
 
-                                return $items->filter(function ($item) use ($hrAreaId, $areaSppdIds) {
+                                return $items->filter(function ($item) use ($normalizedHrAreaId, $areaSppdIds) {
                                     if (! $item->sppd_id && empty($item->sppd_ids)) {
                                         return true;
                                     }
-                                    if ($item->sppd && (int) ($item->sppd->employee?->work_area_id ?? 0) === $hrAreaId) {
+                                    if ($item->sppd && strtolower((string) ($item->sppd->employee?->work_area_id ?? '')) === $normalizedHrAreaId) {
                                         return true;
                                     }
                                     if (is_array($item->sppd_ids)) {
-                                        $itemIds = array_map('intval', $item->sppd_ids);
+                                        $itemIds = array_map(fn ($id) => strtolower((string) $id), $item->sppd_ids);
 
                                         return ! empty(array_intersect($itemIds, $areaSppdIds));
                                     }
@@ -657,12 +752,16 @@ class TransportAccommodationRecapResource extends Resource
                                             return '<span class="text-gray-400">Tidak ada lampiran</span>';
                                         }
 
-                                        return collect($files)->map(function ($path, $i) {
+                                        $links = collect($files)->values()->map(function ($path, $i) {
                                             $url = e(route('attachments.show', ['path' => $path]));
-                                            $name = e(basename($path));
+                                            $name = e(basename((string) $path));
+                                            $ext = strtoupper((string) pathinfo((string) $path, PATHINFO_EXTENSION));
+                                            $label = 'Lampiran ' . ($i + 1) . ($ext ? " ({$ext})" : '');
 
-                                            return "<a href=\"{$url}\" target=\"_blank\" class=\"text-primary-600 underline mr-3\">Lampiran " . ($i + 1) . " ({$name})</a>";
-                                        })->implode(' ');
+                                            return "<a href=\"{$url}\" target=\"_blank\" title=\"{$name}\" class=\"inline-flex items-center gap-1 rounded-md bg-primary-50 dark:bg-primary-950/50 px-2.5 py-1 text-xs font-medium text-primary-600 dark:text-primary-400 ring-1 ring-inset ring-primary-500/20 hover:underline\">{$label}</a>";
+                                        })->implode('');
+
+                                        return "<div class=\"flex flex-wrap gap-2\">{$links}</div>";
                                     })
                                     ->columnSpanFull(),
                             ]),
