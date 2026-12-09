@@ -12,8 +12,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('business_trips', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('memo_id')->nullable()->constrained();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('memo_id')->nullable()->constrained();
             $table->string('activity_name');
             $table->string('destination');
             $table->date('start_date');

@@ -53,10 +53,38 @@ class ApprovalResolver
                 'notes' => $notes
             ]);
 
-            // If this was the last step, mark request as approved
+            // If this was the last step, mark request as approved and update the underlying document
             $nextStep = $request->currentStep();
             if (!$nextStep) {
                 $request->update(['status' => 'approved']);
+                if ($request->document && method_exists($request->document, 'update')) {
+                    $request->document->update(['status' => 'approved']);
+                }
+            }
+
+            if ($request->document && $approver->user && $approver->user->hasConfiguredSignature()) {
+                $resolverClass = $currentStep->policyStep?->resolver_class;
+                $roleType = match ($resolverClass) {
+                    \App\Services\Approval\Resolvers\BusinessDivisionHeadAuthorityResolver::class => 'requester',
+                    \App\Services\Approval\Resolvers\DivisionHeadAuthorityResolver::class => 'division_head',
+                    \App\Services\Approval\Resolvers\ManagerAuthorityResolver::class => 'manager',
+                    \App\Services\Approval\Resolvers\SupervisorAuthorityResolver::class => 'supervisor',
+                    default => $nextStep ? 'supervisor' : 'manager',
+                };
+                app(\App\Services\Signature\SignatureService::class)->signDocument(
+                    $request->document,
+                    $approver,
+                    $roleType,
+                    $notes,
+                    $approver->user
+                );
+            }
+
+            $notifier = app(ApprovalNotificationService::class);
+            if ($nextStep) {
+                $notifier->notifyPendingApprovers($request);
+            } else {
+                $notifier->notifyRequesterResult($request, 'approved', $notes);
             }
 
             return true;
@@ -82,6 +110,11 @@ class ApprovalResolver
             ]);
 
             $request->update(['status' => 'rejected']);
+            if ($request->document && method_exists($request->document, 'update')) {
+                $request->document->update(['status' => 'rejected']);
+            }
+
+            app(ApprovalNotificationService::class)->notifyRequesterResult($request, 'rejected', $notes);
 
             return true;
         });

@@ -12,11 +12,11 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('approval_steps', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('approval_request_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('approval_policy_step_id')->constrained();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('approval_request_id')->constrained()->cascadeOnDelete();
+            $table->foreignUuid('approval_policy_step_id')->constrained();
             $table->string('status')->default('pending');
-            $table->foreignId('approver_employee_id')->nullable()->constrained('employees');
+            $table->foreignUuid('approver_employee_id')->nullable()->constrained('employees');
             $table->text('notes')->nullable();
             $table->timestamps();
         });

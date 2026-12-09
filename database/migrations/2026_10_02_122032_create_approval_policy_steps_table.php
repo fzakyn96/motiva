@@ -12,8 +12,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('approval_policy_steps', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('approval_policy_id')->constrained();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('approval_policy_id')->constrained();
             $table->integer('step_order');
             $table->string('resolver_class');
             $table->timestamps();

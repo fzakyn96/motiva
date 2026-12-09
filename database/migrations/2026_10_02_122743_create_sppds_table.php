@@ -12,9 +12,9 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('sppds', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('business_trip_id')->constrained();
-            $table->foreignId('employee_id')->constrained();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('business_trip_id')->constrained();
+            $table->foreignUuid('employee_id')->constrained();
             $table->string('sppd_number')->unique();
             $table->string('status')->default('draft');
             $table->timestamps();

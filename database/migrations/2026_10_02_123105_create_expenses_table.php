@@ -12,8 +12,8 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('expenses', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('reimbursement_id')->constrained();
+            $table->uuid('id')->primary();
+            $table->foreignUuid('reimbursement_id')->constrained();
             $table->string('expense_type');
             $table->decimal('amount', 15, 2);
             $table->boolean('is_company_paid')->default(false);

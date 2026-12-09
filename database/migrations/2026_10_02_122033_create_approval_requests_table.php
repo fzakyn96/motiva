@@ -12,10 +12,10 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('approval_requests', function (Blueprint $table) {
-            $table->id();
-            $table->morphs('document');
-            $table->foreignId('approval_policy_id')->constrained();
-            $table->foreignId('requester_employee_id')->constrained('employees');
+            $table->uuid('id')->primary();
+            $table->uuidMorphs('document');
+            $table->foreignUuid('approval_policy_id')->constrained();
+            $table->foreignUuid('requester_employee_id')->constrained('employees');
             $table->string('status')->default('pending');
             $table->timestamps();
         });
