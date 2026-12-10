@@ -20,6 +20,15 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $appUrl = rtrim((string) config('app.url'), '/');
+        $basePath = rtrim((string) parse_url($appUrl, PHP_URL_PATH), '/');
+        if ($basePath !== '') {
+            \Illuminate\Support\Facades\URL::forceRootUrl($appUrl);
+            if (! config('livewire.asset_url')) {
+                config(['livewire.asset_url' => "{$basePath}/livewire/livewire.js"]);
+            }
+        }
+
         \App\Models\ApprovalRequest::observe(\App\Observers\ApprovalRequestObserver::class);
         \App\Models\Memo::observe(\App\Observers\MemoObserver::class);
         \App\Models\Sppd::observe(\App\Observers\SppdObserver::class);
