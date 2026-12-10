@@ -185,14 +185,15 @@ class EmployeeSeederTest extends TestCase
 
         $this->assertSame(2, Organization::count());
         $this->assertSame(1, Department::count());
-        $this->assertSame(38, \App\Models\Position::count());
+        $this->assertSame(39, \App\Models\Position::count());
         $this->assertSame(5, WorkArea::count());
-        $this->assertSame(84, Employee::count());
+        $this->assertSame(87, Employee::count());
         $this->assertDatabaseHas('work_areas', ['code' => 'BJN', 'name' => 'Bojonegara']);
         $this->assertDatabaseHas('work_areas', ['code' => 'BIT', 'name' => 'Bitung']);
         $this->assertDatabaseHas('work_areas', ['code' => 'MES', 'name' => 'Medan']);
         $this->assertDatabaseHas('work_areas', ['code' => 'SUB', 'name' => 'Surabaya']);
         $this->assertDatabaseHas('employees', ['identity_number' => '126020049', 'name' => 'Ayodya Asa Rizdinda']);
+        $this->assertDatabaseHas('employees', ['identity_number' => 'SUPERADMIN-2', 'name' => 'Ahmad Kafin']);
         $ayodya = Employee::where('identity_number', '126020049')->firstOrFail();
         $this->assertTrue(\Illuminate\Support\Facades\Hash::check('password', $ayodya->user->password));
     }
