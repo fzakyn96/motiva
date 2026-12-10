@@ -27,6 +27,16 @@ class AppServiceProvider extends ServiceProvider
             if (! config('livewire.asset_url')) {
                 config(['livewire.asset_url' => "{$basePath}/livewire/livewire.js"]);
             }
+
+            \Livewire\Livewire::setUpdateRoute(function ($handle) use ($basePath) {
+                \Illuminate\Support\Facades\Route::post('/livewire/update', $handle)
+                    ->middleware('web')
+                    ->name('iis.livewire.update');
+
+                return \Illuminate\Support\Facades\Route::post("{$basePath}/livewire/update", $handle)
+                    ->middleware('web')
+                    ->name('custom.livewire.update');
+            });
         }
 
         \App\Models\ApprovalRequest::observe(\App\Observers\ApprovalRequestObserver::class);
