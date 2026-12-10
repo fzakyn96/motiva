@@ -923,9 +923,10 @@ class CsvImportExportService
                     if (User::where('username', $resolvedUsername)->exists()) {
                         $resolvedUsername .= '.' . Str::lower(Str::random(4));
                     }
-                    $resolvedEmail = $email !== '' ? $email : "{$resolvedUsername}@motiva.local";
+                    $emailLocal = Str::slug($resolvedUsername, '.') ?: 'user';
+                    $resolvedEmail = $email !== '' ? $email : "{$emailLocal}@motiva.local";
                     if (User::where('email', $resolvedEmail)->exists()) {
-                        $resolvedEmail = "{$resolvedUsername}." . Str::lower(Str::random(4)) . '@motiva.local';
+                        $resolvedEmail = "{$emailLocal}." . Str::lower(Str::random(4)) . '@motiva.local';
                     }
 
                     $user = User::create([

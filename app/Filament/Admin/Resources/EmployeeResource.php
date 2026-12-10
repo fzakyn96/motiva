@@ -206,6 +206,16 @@ class EmployeeResource extends Resource
                                     ->searchable()
                                     ->required(fn (Forms\Get $get): bool => ($get('account_mode') ?? 'auto') === 'auto')
                                     ->visible(fn (Forms\Get $get): bool => ($get('account_mode') ?? 'auto') === 'auto'),
+                                Forms\Components\TextInput::make('account_password')
+                                    ->label('Kata Sandi Login Lokal (Opsional)')
+                                    ->prefixIcon('heroicon-m-lock-closed')
+                                    ->password()
+                                    ->revealable()
+                                    ->placeholder('Kosongkan jika hanya via SSO DIGIO')
+                                    ->helperText('Isi jika pegawai juga akan login langsung via form MOTIVA.')
+                                    ->visible(fn (Forms\Get $get): bool => ($get('account_mode') ?? 'auto') === 'auto')
+                                    ->maxLength(255)
+                                    ->columnSpanFull(),
                                 Forms\Components\Select::make('user_id')
                                     ->label('Pilih Akun Pengguna Terkait')
                                     ->prefixIcon('heroicon-m-user')
@@ -396,6 +406,7 @@ class EmployeeResource extends Resource
         $username = trim((string) ($data['account_username'] ?? ''));
         $email = trim((string) ($data['account_email'] ?? ''));
         $role = trim((string) ($data['account_role'] ?? 'Staff'));
+        $password = (string) ($data['account_password'] ?? '');
 
         if ($mode === 'auto' && $username !== '') {
             $user = $record?->user
@@ -409,18 +420,24 @@ class EmployeeResource extends Resource
                 if ($email !== '' && ! \App\Models\User::where('email', $email)->where('id', '!=', $user->id)->exists()) {
                     $updates['email'] = $email;
                 }
+                if (trim($password) !== '') {
+                    $updates['password'] = \Illuminate\Support\Facades\Hash::make($password);
+                }
                 $user->update($updates);
             } else {
-                $resolvedEmail = $email !== '' ? $email : "{$username}@motiva.local";
+                $emailLocal = \Illuminate\Support\Str::slug($username, '.') ?: 'user';
+                $resolvedEmail = $email !== '' ? $email : "{$emailLocal}@motiva.local";
                 if (\App\Models\User::where('email', $resolvedEmail)->exists()) {
-                    $resolvedEmail = "{$username}." . \Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(4)) . '@motiva.local';
+                    $resolvedEmail = "{$emailLocal}." . \Illuminate\Support\Str::lower(\Illuminate\Support\Str::random(4)) . '@motiva.local';
                 }
 
                 $user = \App\Models\User::create([
                     'name' => $data['name'] ?? $username,
                     'username' => $username,
                     'email' => $resolvedEmail,
-                    'password' => \Illuminate\Support\Facades\Hash::make(\Illuminate\Support\Str::random(24)),
+                    'password' => \Illuminate\Support\Facades\Hash::make(
+                        trim($password) !== '' ? $password : \Illuminate\Support\Str::random(24)
+                    ),
                 ]);
             }
 
@@ -433,7 +450,7 @@ class EmployeeResource extends Resource
             $data['user_id'] = null;
         }
 
-        unset($data['account_mode'], $data['account_username'], $data['account_email'], $data['account_role']);
+        unset($data['account_mode'], $data['account_username'], $data['account_email'], $data['account_role'], $data['account_password']);
 
         return $data;
     }

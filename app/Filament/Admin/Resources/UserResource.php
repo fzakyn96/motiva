@@ -115,7 +115,7 @@ class UserResource extends Resource
                             ->prefixIcon('heroicon-m-at-symbol')
                             ->placeholder('contoh: budi.santoso')
                             ->helperText('Dapat digunakan untuk login selain menggunakan alamat email.')
-                            ->regex('/^[A-Za-z0-9._-]+$/')
+                            ->regex('/^[A-Za-z0-9._ -]+$/')
                             ->unique(ignoreRecord: true)
                             ->maxLength(100),
                         Forms\Components\TextInput::make('email')
@@ -239,11 +239,16 @@ class UserResource extends Resource
             $username = "{$base}{$counter}";
         }
 
-        $email = "{$username}@motiva.local";
+        $emailLocal = Str::slug($username, '.');
+        if ($emailLocal === '') {
+            $emailLocal = 'user.' . $emp->id;
+        }
+
+        $email = "{$emailLocal}@motiva.local";
         $emailCounter = 1;
         while (User::whereRaw('LOWER(email) = ?', [strtolower($email)])->exists()) {
             $emailCounter++;
-            $email = "{$username}{$emailCounter}@motiva.local";
+            $email = "{$emailLocal}{$emailCounter}@motiva.local";
         }
 
         return [$username, $email];
