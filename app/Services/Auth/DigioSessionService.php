@@ -59,7 +59,9 @@ class DigioSessionService
     public function extractUsername(array $sessionData): ?string
     {
         $candidates = [
+            $sessionData['usrgpUsrId'] ?? null,
             $sessionData['username'] ?? null,
+            $sessionData['user']['usrgpUsrId'] ?? null,
             $sessionData['user']['username'] ?? null,
             $sessionData['user_name'] ?? null,
             $sessionData['userName'] ?? null,
