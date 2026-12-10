@@ -186,6 +186,10 @@ return [
             'password' => env('DIGIO_REDIS_PASSWORD'),
             'port' => env('DIGIO_REDIS_PORT', 6379),
             'database' => env('DIGIO_REDIS_DATABASE', 0),
+            'prefix' => '',
+            'options' => [
+                'prefix' => '',
+            ],
             'max_retries' => env('DIGIO_REDIS_MAX_RETRIES', 3),
             'backoff_algorithm' => 'decorrelated_jitter',
             'backoff_base' => 100,
