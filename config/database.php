@@ -179,28 +179,19 @@ return [
             'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
         ],
 
-    ],
+        'digio' => [
+            'url' => env('DIGIO_REDIS_URL'),
+            'host' => env('DIGIO_REDIS_HOST'),
+            'username' => env('DIGIO_REDIS_USERNAME'),
+            'password' => env('DIGIO_REDIS_PASSWORD'),
+            'port' => env('DIGIO_REDIS_PORT', 6379),
+            'database' => env('DIGIO_REDIS_DATABASE', 0),
+            'max_retries' => env('DIGIO_REDIS_MAX_RETRIES', 3),
+            'backoff_algorithm' => 'decorrelated_jitter',
+            'backoff_base' => 100,
+            'backoff_cap' => 1000,
+        ],
 
-    'digio' => [
-        'url' => env('DIGIO_REDIS_URL'),
-
-        'host' => env('DIGIO_REDIS_HOST'),
-
-        'username' => env('DIGIO_REDIS_USERNAME'),
-
-        'password' => env('DIGIO_REDIS_PASSWORD'),
-
-        'port' => env('DIGIO_REDIS_PORT', 6379),
-
-        'database' => env('DIGIO_REDIS_DATABASE', 0),
-
-        'max_retries' => env('DIGIO_REDIS_MAX_RETRIES', 3),
-
-        'backoff_algorithm' => 'decorrelated_jitter',
-
-        'backoff_base' => 100,
-
-        'backoff_cap' => 1000,
     ],
 
 ];
